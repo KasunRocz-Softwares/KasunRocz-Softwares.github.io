@@ -125,10 +125,10 @@
       "promises": [
         "Self-hosted"
       ],
-      "website": "https://qulaxy.com/cs-tool/",
-      "repo": "KasunRocz-Softwares/cs-tool",
-      "icon": "https://qulaxy.com/cs-tool/icon.svg",
-      "image": "https://qulaxy.com/cs-tool/og.png",
+      "website": "https://qulaxy.com/CS-TOOL-SITE/",
+      "repo": "KasunRocz-Softwares/CS-TOOL-SITE",
+      "icon": "https://qulaxy.com/CS-TOOL-SITE/icon.svg",
+      "image": "https://qulaxy.com/CS-TOOL-SITE/og.png",
       "platforms": [
         "Ubuntu",
         "Docker",
