@@ -87,6 +87,7 @@ export function createInterior({ name, features, accent, kind, tier }) {
   scene.add(grid);
 
   /* ---- Scenery ---- */
+  const line = []; // pairs of points to link up
   const moving = [], pose = new THREE.Object3D();
   function props(geo, mat, count, place, animate) {
     count = Math.ceil(count * few);
@@ -96,9 +97,10 @@ export function createInterior({ name, features, accent, kind, tier }) {
       const z = rand(end - 60, 10), side = i % 2 ? 1 : -1;
       return { x: 0, y: 0, z, sx: 1, sy: 1, sz: 1, rx: 0, ry: 0, rz: 0, seed: Math.random() * TAU, ...place(z, side, i) };
     });
+    const now = {}; // reused, so animating doesn't create garbage every frame
     const write = (t) => {
       list.forEach((o, i) => {
-        const q = animate && t !== null ? { ...o, ...animate(o, t) } : o;
+        const q = animate && t !== null ? Object.assign(now, o, animate(o, t)) : o;
         pose.position.set(q.x, q.y, q.z); pose.rotation.set(q.rx, q.ry, q.rz); pose.scale.set(q.sx, q.sy, q.sz);
         pose.updateMatrix();
         mesh.setMatrixAt(i, pose.matrix);
@@ -134,14 +136,10 @@ export function createInterior({ name, features, accent, kind, tier }) {
     },
     graph() { // linked nodes overhead
       const nodes = props(new THREE.IcosahedronGeometry(1, 1), solid(1.1), 110, (z, s) => { const k = rand(.7, 2.4); return { x: beside(z, s, 11, 48), y: rand(3, 32), z, sx: k, sy: k, sz: k }; });
-      const line = [];
       nodes.forEach((a, i) => nodes.slice(i + 1).filter((b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) < 21).slice(0, 3).forEach((b) => line.push(a.x, a.y, a.z, b.x, b.y, b.z)));
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.Float32BufferAttribute(line, 3));
-      scene.add(new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: light, transparent: true, opacity: .5 })));
     },
     pages() { // drifting sheets
-      props(new THREE.BoxGeometry(5, 7, .16), new THREE.MeshLambertMaterial({ color: light }), 130, (z, s) => ({ x: beside(z, s, 13, 55), y: rand(4, 34), z, rx: rand(-.4, .4), ry: rand(-1, 1), rz: rand(-.4, .4) }),
+      props(new THREE.BoxGeometry(5, 7, .16), new THREE.MeshLambertMaterial({ color: light, flatShading: true }), 130, (z, s) => ({ x: beside(z, s, 13, 55), y: rand(4, 34), z, rx: rand(-.4, .4), ry: rand(-1, 1), rz: rand(-.4, .4) }),
         (o, t) => ({ y: o.y + Math.sin(t * .8 + o.seed) * 1.4, ry: o.ry + Math.sin(t * .5 + o.seed) * .3 }));
     },
     lens() { // great rings and rising bubbles
@@ -149,6 +147,14 @@ export function createInterior({ name, features, accent, kind, tier }) {
       props(new THREE.IcosahedronGeometry(1, 2), solid(1), 120, (z, s) => { const k = rand(.3, 1.7); return { x: beside(z, s, 9, 50), y: 0, z, sx: k, sy: k, sz: k }; }, (o, t) => ({ y: ((t * 3 + o.seed * 8) % 44) - 3 }));
     },
   }[kind] || (() => {}))();
+
+  // Every world has this, even with nothing to link (a line of no length): a kind of material used by one
+  // world only would be compiled on the way into it and make the flight stutter.
+  const links = new THREE.BufferGeometry();
+  links.setAttribute('position', new THREE.Float32BufferAttribute(line.length ? line : [0, 0, 0, 0, 0, 0], 3));
+  const lines = new THREE.LineSegments(links, new THREE.LineBasicMaterial({ color: light, transparent: true, opacity: .5 }));
+  lines.frustumCulled = false;
+  scene.add(lines);
 
   /* ---- Gates and exit ---- */
   const ring = new THREE.TorusGeometry(5, .3, 12, 56);

@@ -1,6 +1,7 @@
 // Optional sound, synthesised in the browser (no audio files). Silent until the visitor turns it on.
 export function createSound(button, speed) {
-  let ctx = null, master = null, wind = null, filter = null, on = false, timer = 0;
+  let ducked = false;
+  let ctx = null, master = null, bed = null, wind = null, filter = null, on = false, timer = 0;
 
   function build() {
     ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -11,7 +12,10 @@ export function createSound(button, speed) {
     // a low, slowly beating drone
     const low = ctx.createBiquadFilter();
     low.type = 'lowpass'; low.frequency.value = 480;
-    low.connect(master);
+    bed = ctx.createGain(); // the page's own hum, hushed while the game plays its score
+    bed.gain.value = ducked ? 0 : 1;
+    bed.connect(master);
+    low.connect(bed);
     [55, 55.4, 82.5, 110.2, 220, 330.5].forEach((f, i) => { // the top two carry on small speakers
       const o = ctx.createOscillator(), g = ctx.createGain();
       o.type = 'sine'; o.frequency.value = f; g.gain.value = i < 4 ? .05 : .012;
@@ -26,7 +30,7 @@ export function createSound(button, speed) {
     noise.buffer = buf; noise.loop = true;
     filter = ctx.createBiquadFilter(); filter.type = 'bandpass'; filter.Q.value = .8;
     wind = ctx.createGain(); wind.gain.value = 0;
-    noise.connect(filter).connect(wind).connect(master);
+    noise.connect(filter).connect(wind).connect(bed);
     noise.start();
   }
 
@@ -83,18 +87,9 @@ export function createSound(button, speed) {
   return {
     // a soft two-note bell on arriving somewhere
     chime: bell,
-    // one short tone, for the game
-    blip(freq, seconds, type, volume) {
-      if (!on) return;
-      const o = ctx.createOscillator(), g = ctx.createGain(), t = ctx.currentTime;
-      o.type = type;
-      o.frequency.setValueAtTime(freq, t);
-      o.frequency.exponentialRampToValueAtTime(freq * .6, t + seconds);
-      g.gain.setValueAtTime(volume, t);
-      g.gain.exponentialRampToValueAtTime(.001, t + seconds);
-      o.connect(g).connect(master);
-      o.start(t); o.stop(t + seconds);
-    },
+    // for the game: where to plug in its own sound, and a way to hush the page's
+    graph: () => (on ? { ctx, out: master } : null),
+    duck(quiet) { ducked = quiet; bed?.gain.setTargetAtTime(quiet ? 0 : 1, ctx.currentTime, .3); },
     get on() { return on; },
     toggle() { button.click(); },
   };

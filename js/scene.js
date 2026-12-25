@@ -861,7 +861,11 @@ export function createUniverse(canvas, { mobile = false, reduce = false, worlds 
     const w = worlds[i];
     r = createInterior({ name: w.name, features: w.features || [], accent: w.accent, kind: kinds[i], tier });
     r.i = i;
-    renderer.compile(r.scene, r.camera);
+    // Draw it once now, unseen (the frame being built covers it). Compiling alone isn't enough: the
+    // browser waits for the GPU at the first real draw, which would be the moment of flying in.
+    r.ride(0, { x: 0, y: 0 }, 0);
+    renderer.setRenderTarget(null);
+    renderer.render(r.scene, r.camera);
     rooms.set(i, r);
     if (rooms.size > 3) { // keep the neighbours only
       const far = [...rooms.keys()].filter((k) => rooms.get(k) !== room).sort((a, b) => Math.abs(b - i) - Math.abs(a - i))[0];
@@ -990,6 +994,7 @@ export function createUniverse(canvas, { mobile = false, reduce = false, worlds 
 
   // Compile every shader now (while the loader is up) so the first frames don't stutter.
   renderer.compile(scene, camera);
+  if (anchors.length) roomFor(0); // the worlds share their shaders, so this readies them all
   renderer.render(scene, camera);
   requestAnimationFrame(tick);
 

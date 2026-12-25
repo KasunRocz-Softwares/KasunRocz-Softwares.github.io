@@ -80,7 +80,8 @@ An empty list shows an invitation to sponsor instead.
 | `js/scene.js` | The 3D universe (Three.js, loaded from jsDelivr): stars, the studio core, one planet per project, the galaxy |
 | `js/fx.js` | Extra effects: the "kr." particle intro, project emblems, warp streaks, cursor stardust, the closing "kr.", shooting stars, asteroid fields, planet hover and click, and bloom (high tier only) |
 | `js/interior.js` | The landscape inside each planet, which scrolling flies you through: scenery by `planet` kind, one gate per entry in `features` |
-| `js/game.js` | Star Courier, the mini-game. Downloaded only when someone presses Play; its sectors come from `projects.json` |
+| `js/game.js` | Star Courier, the flight game: piloting, camera, instruments and story. Downloaded only when someone presses Play; its sectors come from `projects.json` |
+| `js/flight/` | The game's parts: `sectors.js` (each planet kind's place, hazard, goal and music), `sky.js` (nebulae, planets, black hole), `field.js` (asteroids, hazards, portals, stations), `craft.js` (ship and cockpit), `map.js` (the star map), `gfx.js` (textures and camera effects), `score.js` (music and sound) |
 | `js/sound.js` | Optional synthesised sound, off until the visitor turns it on |
 | `projects.json` | The project list |
 | `supporters/index.html`, `supporters.json` | The supporters page and its list of Champions and Company Sponsors |

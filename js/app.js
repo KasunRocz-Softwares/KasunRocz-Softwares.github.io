@@ -24,6 +24,7 @@ motionBtn?.addEventListener('click', () => {
   try { localStorage.setItem('kr-motion', reduce ? 'reduced' : 'full'); } catch { /* storage blocked */ }
   applyMotion();
   universe?.setReduced(reduce);
+  measure(); // the worlds' sections are shorter with motion off
   onScroll();
 });
 
@@ -480,6 +481,7 @@ let universe = null;
 let kfEls = [];
 let sectors = [];
 let accents = [];
+const spans = new Map(); // each world section's [top, height], so scrolling never has to measure the page
 let stops = []; // [page position, stop number]; a world has two, its way in and its way out
 let panels = [];
 let maxScroll = 1;
@@ -505,7 +507,10 @@ function measure() {
   stops = [];
   kfEls.forEach((n, i) => {
     const r = n.getBoundingClientRect(), top = r.top + scrollY;
-    if (n.classList.contains('world')) stops.push([top + r.height * IN, i], [top + r.height * OUT, i]);
+    if (n.classList.contains('world')) {
+      spans.set(n, [top, r.height]);
+      stops.push([top + r.height * IN, i], [top + r.height * OUT, i]);
+    }
     else stops.push([top + r.height / 2, i]);
   });
   const last = stops[stops.length - 1];
@@ -524,9 +529,9 @@ function computeT() {
 }
 
 // How far through a world's inside the page is: 0 on the way in, 1 on the way out.
-function throughWorld(section) {
-  const r = section.getBoundingClientRect();
-  return ((innerHeight / 2 - r.top) / r.height - IN) / (OUT - IN);
+function throughWorld(section, middle) {
+  const [top, height] = spans.get(section);
+  return ((middle - top) / height - IN) / (OUT - IN);
 }
 // Panels sit centred. One taller than the screen starts at its top and moves to its bottom as you scroll.
 function panelTop(panel, q) {
@@ -537,10 +542,11 @@ function panelTop(panel, q) {
 // A project's panel materialises once you are inside its world and dissolves before you leave.
 function updatePanels() {
   let i = -1, p = 0, side = 0;
+  const middle = scrollY + innerHeight / 2; // read once, before the styles change
   panels.forEach((panel, k) => {
     const section = panel.closest('[data-kf]');
     if (!section) return; // the "no projects" message stays put
-    const q = throughWorld(section);
+    const q = throughWorld(section, middle);
     const vis = smooth(.2, .32, q) * (1 - smooth(.72, .84, q));
     if (q >= 0 && q <= 1) { i = k; p = q; side = innerWidth > 960 ? vis * (k % 2 ? .19 : -.19) : 0; }
     panel.style.opacity = vis.toFixed(3);
@@ -661,7 +667,9 @@ const booted = fetch('projects.json', { cache: 'no-cache' })
 
     const worlds = list.map((p, i) => ({ name: p.name, features: p.features, accent: built[i].accent, planet: p.planet }));
     try {
-      const { createUniverse } = await import('./scene.js');
+      // the signs inside the worlds are drawn in the display font, so give it a moment to arrive
+      const font = Promise.race([document.fonts?.load('600 64px Unbounded'), new Promise((r) => { setTimeout(r, 1500); })]).catch(() => {});
+      const [{ createUniverse }] = await Promise.all([import('./scene.js'), font]);
       markDone('engine');
       await nextFrame(); // let the loader show "Compiling shaders" before the GPU work blocks
       universe = createUniverse(document.getElementById('universe'), { mobile: innerWidth < 760, reduce, worlds, tier, onCross: crossPortal, onGate: (k) => sound.chime(k) });
@@ -690,7 +698,7 @@ function initGame(list, built) {
       const { createGame } = await import('./game.js');
       game ||= createGame({
         el, tier, sound, isReduced: () => reduce,
-        worlds: list.map((p, i) => ({ name: p.name, accent: built[i].accent, section: built[i].section })),
+        worlds: list.map((p, i) => ({ name: p.name, tagline: p.tagline, features: p.features, kind: p.planet, accent: built[i].accent, section: built[i].section })),
         onOpen: () => { root.classList.add('modal'); universe.setPaused(true); },
         onClose: () => { root.classList.remove('modal'); universe.setPaused(false); },
         onVisit: (w) => w.section.scrollIntoView({ behavior: 'instant', block: 'center' }),
@@ -808,7 +816,7 @@ addEventListener('click', (e) => {
   requestAnimationFrame(() => requestAnimationFrame(() => { universe?.poke(); if (touch) universe?.clearHover(); }));
 });
 
-const sound = createSound(document.querySelector('.sound-btn'), () => game?.speed || universe?.speed || 0);
+const sound = createSound(document.querySelector('.sound-btn'), () => universe?.speed || 0);
 
 /* ---------------- Autopilot tour: one continuous ride down the page; any input hands control back ---------------- */
 const tourNote = document.querySelector('.tour-note');
