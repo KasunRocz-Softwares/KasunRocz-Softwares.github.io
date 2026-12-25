@@ -8,13 +8,14 @@ import { createCraft } from './flight/craft.js';
 import { createField, DEPTH } from './flight/field.js';
 import { createScore } from './flight/score.js';
 import { createMap } from './flight/map.js';
-import { BIOMES, KINDS } from './flight/sectors.js';
+import { createGround } from './flight/ground.js';
+import { BIOMES, KINDS, STAGES } from './flight/sectors.js';
 
-const LENGTH = 20000;       // one sector, in metres or so
+const LENGTH = 28000;       // one sector, in metres or so
 const LANE = 95;            // how far from the middle the ship may stray
 const JUMP = 4.4;           // seconds in hyperspace
 const BEST = 'kr-flight-best', CHART = 'kr-flight-chart';
-const ACTS = [0, .4, .67, .84]; // where the approach, low orbit, deep field and portal run begin
+const ACTS = [0, STAGES.orbit, STAGES.surface, STAGES.deep, STAGES.portal], ACT_NAMES = ['Approach', 'Low orbit', 'On world', 'Deep field', 'Portal run'];
 const KMS = 41;             // speed shown on the instruments, per unit flown
 const WALLS = { pulse: 'Pulse wave', laser: 'Laser lattice', arc: 'Relay arc' };
 // Camera moves for the filmed moments, relative to the ship. k runs 0 to 1; g is the way to the planet.
@@ -28,6 +29,8 @@ const SHOTS = {
   canopy: (k) => [-2.4 - k, 2.3 + k * .4, -6.5 + k * 1.5, .4, .7, 0, 40],
   above: (k) => [7 - k * 7, 34 - k * 17, 20 + k * 6, 0, 0, -9, 50],
   descent: (k) => [-24 + k * 18, 15 - k * 5, 44 - k * 14, 4, -16, -70, 52],
+  dive: (k) => [-16 + k * 22, 12 - k * 6, 40 - k * 8, 6, -10, -90, 58],
+  skim: (k) => [13 - k * 4, 2 - k * .6, 12 + k * 10, -8, -1, -60, 54],
   gate: (k) => [15 - k * 6, -7 + k * 4, 36 - k * 8, 0, 9, -220, 46],
   away: (k) => [-7 - k * 26, 3 + k * 13, 24 + k * 120, 0, 0, -30, 46],
 };
@@ -77,7 +80,7 @@ export function createGame({ el, worlds, tier, isReduced, sound, onOpen, onClose
   const stick = { x: 0, y: 0 }, keys = new Set();
   let sector = 0, score = 0, combo = 1, streak = 0, shield = 100, energy = 60, goal = 0, goalDone = false, logs = [], quiet = 0;
   let gemIn = 0, wallAt = 0, mineIn = 0, cool = 0, gun = 0, firing = false, drag = null, roll = null;
-  let film = null, act = 0, orbit = 0, entry = 0, found = 0, begunAt = 0, picked = 0, mapFrom = 'ready', endTimer = 0;
+  let film = null, landed = false, veil = 0, drop = 0, act = 0, orbit = 0, entry = 0, found = 0, begunAt = 0, picked = 0, mapFrom = 'ready', endTimer = 0;
   let chart = {};
   try { chart = JSON.parse(localStorage.getItem(CHART)) || {}; } catch { /* storage blocked */ }
   let jump = null, arriving = 0, seat = 0, inside = false, shake = 0, hurt = 0, safe = 0, boost = 0, danger = 0, time = 0;
@@ -117,41 +120,54 @@ export function createGame({ el, worlds, tier, isReduced, sound, onOpen, onClose
     report('Assembling the ship'); await frameGap();
     const craft = createCraft(tex, screens); scene.add(craft.root);
     report('Shaping the asteroids'); await frameGap();
-    const field = createField({ scene, tex, tier, uTime });
+    const space = new THREE.Group(); scene.add(space);
+    const field = createField({ scene: space, tex, tier, uTime }); scene.add(field.tunnel);
+    const ground = createGround({ scene, tex, tier, uTime, styles: field.STYLES });
     const key = new THREE.DirectionalLight(0xffffff, 5.4), fill = new THREE.DirectionalLight(0xffffff, 1.5), air = new THREE.HemisphereLight(0xffffff, 0x080808, .45);
     if (tier !== 'low') { key.castShadow = true; key.shadow.mapSize.setScalar(tier === 'high' ? 2048 : 1024); Object.assign(key.shadow.camera, { left: -60, right: 60, top: 60, bottom: -60, near: 1, far: 420 }); key.shadow.bias = -.0006; key.shadow.normalBias = .06; }
     scene.add(key, key.target, fill, fill.target, air);
     const flash = new THREE.PointLight(0xffffff, 0, 400, 1.4); scene.add(flash);
     scene.fog = new THREE.FogExp2(0x000000, .0002);
-    engine = { map: createMap(worlds.map((w, i) => ({ biome: biome(i), accent: w.accent })), tier), renderer, scene, camera, uTime, lens, sky, craft, field, key, fill, air, flash, screens, score: createScore(sound) };
+    engine = { map: createMap(worlds.map((w, i) => ({ biome: biome(i), accent: w.accent })), tier), renderer, scene, camera, uTime, lens, sky, craft, field, space, ground, key, fill, air, flash, screens, score: createScore(sound) };
     report('Charting the sectors'); await frameGap();
-    sky.jobs(biome(0)).forEach((job) => job()); dress(0); field.begin(biome(0), world(0).accent, LENGTH, []);
+    [...sky.jobs(biome(0)), ...landscape(0)].forEach((job) => job()); dress(0); field.begin(biome(0), world(0).accent, LENGTH, []);
     // Draw every kind of thing once, unseen: the first real draw is when the browser waits for the GPU.
     const hidden = [], culled = [];
     scene.traverse((o) => { if (!o.visible) { hidden.push(o); o.visible = true; } if (o.isMesh && o.frustumCulled) { culled.push(o); o.frustumCulled = false; } });
-    lens.main.setSize(64, 64); sky.hole.visible = true; sky.update(0, camera, 0, 0, 0);
-    const extra = Object.values(field.STYLES).map((s) => { const m = new THREE.InstancedMesh(s.geo[0], s.mat, 1); m.frustumCulled = false; m.receiveShadow = true; m.castShadow = true; m.setMatrixAt(0, new THREE.Matrix4().makeScale(0, 0, 0)); scene.add(m); return m; });
+    ground.update(0, ship, camera.position, 0, false); lens.main.setSize(64, 64); sky.hole.visible = true; sky.update(0, camera, 0, 0, 0);
+    const extra = Object.values(field.STYLES).flatMap((s) => [true, false].map((shaded) => [s, shaded])).map(([s, shaded]) => { const m = new THREE.InstancedMesh(s.geo[0], s.mat, 1); m.frustumCulled = false; m.receiveShadow = m.castShadow = shaded; // drifting stones take shadows, chips don't
+      m.setMatrixAt(0, new THREE.Matrix4().makeScale(0, 0, 0)); scene.add(m); return m; });
     renderer.setRenderTarget(lens.main); renderer.render(sky.scene, sky.camera); await frameGap();
     renderer.setRenderTarget(lens.main); renderer.render(scene, camera);
     renderer.setRenderTarget(lens.main); renderer.render(engine.map.scene, engine.map.camera); lens.sun.uPower.value = .1; lens.develop();
     extra.forEach((m) => { scene.remove(m); m.dispose(); }); hidden.forEach((o) => { o.visible = false; }); culled.forEach((o) => { o.frustumCulled = true; });
     sky.hole.visible = !!biome(0).hole; await frameGap();
   }
+  const landscape = (i) => { const w = world(i); return engine.ground.jobs(biome(i), w.accent, w.features?.length ? w.features : [w.name], -LENGTH * STAGES.surface, -LENGTH * STAGES.deep); };
+  const moveTo = (i) => [...engine.sky.jobs(biome(i)), ...landscape(i), () => dress(i)];
+  const goTo = (i) => { if (dressed !== i) moveTo(i).forEach((j) => j()); else landscape(i).forEach((j) => j()); };
+  // down on the world, or back in space
+  function land(on) {
+    if (landed === on) return; landed = on; const { ground, field, scene, sky } = engine;
+    ground.group.visible = on; field.ground(on); sky.planet.visible = !on;
+    if (on) { scene.fog.color.copy(ground.haze); scene.fog.density = ground.HAZE; } else haze();
+  }
+  const haze = () => { engine.scene.fog.color.set(biome(dressed).sky[1]).multiplyScalar(.12); engine.scene.fog.density = .0002; };
   // light, haze and reflections for a sector
   let dressed = -1;
   function dress(i) {
     dressed = i;
-    const { scene, key, fill, air, sky, craft } = engine, b = biome(i);
+    const { scene, key, fill, air, sky, craft } = engine, b = biome(i); land(false);
     scene.environment = sky.reflection; key.color.set(b.sun.color); fill.color.set(b.sky[2]).lerp(new THREE.Color(1, 1, 1), .5); air.color.set(b.sky[2]); air.groundColor.set(b.sky[1]);
-    scene.fog.color.set(b.sky[1]).multiplyScalar(.12);
+    haze();
     craft.tint(new THREE.Color(world(i).accent)); dialog.style.setProperty('--accent', world(i).accent);
     engine.score.theme(b.music);
   }
   function enter(i) { // put the ship at the start of sector i
-    sector = i; ship.x = ship.y = ship.z = ship.vx = ship.vy = 0;
+    sector = i; land(false); ship.x = ship.y = ship.z = ship.vx = ship.vy = 0;
     const w = world(), b = biome(), features = [...(w.features || [])].sort(() => Math.random() - .5).slice(0, 6);
     engine.field.begin(b, w.accent, LENGTH, features);
-    goal = 0; goalDone = false; gemIn = 1; wallAt = -2600; mineIn = 9; warned = 0; act = 0; orbit = 0; found = 0;
+    goal = 0; goalDone = false; gemIn = 1; veil = drop = 0; wallAt = -2600; mineIn = 9; warned = 0; act = 0; orbit = 0; found = 0;
   }
   /* ---- Filmed moments: the ship flies itself and can't be hurt ---- */
   function rollFilm(shots) {
@@ -172,13 +188,21 @@ export function createGame({ el, worlds, tier, isReduced, sound, onOpen, onClose
   // the stages of a sector
   function stage() {
     const p = -ship.z / LENGTH, b = biome();
-    orbit = ease(ACTS[1], ACTS[1] + .05, p) * (1 - ease(ACTS[2] - .05, ACTS[2], p));
-    const now = p >= ACTS[3] ? 3 : p >= ACTS[2] ? 2 : p >= ACTS[1] ? 1 : 0;
+    orbit = ease(ACTS[1], ACTS[1] + .04, p) * (1 - ease(ACTS[3] + .012, ACTS[3] + .05, p));
+    const now = ACTS.findLastIndex((from) => p >= from);
     if (now === act || jump) return;
     act = now;
     if (act === 1) { rollFilm([['descent', 3.8], ['wing', 1.9]]); headline('Low orbit', b.place); say('Navigator', b.orbit); say('Ship', 'Fly low to skim the air and charge your boost.', 4); }
-    if (act === 2) say('Navigator', b.late);
-    if (act === 3) { rollFilm([['gate', 2.8], ['engines', 1.8]]); say('Navigator', 'Portal in sight. Bring her in.', 3); }
+    if (act === 2) { rollFilm([['dive', 3.4], ['skim', 2.2]]); headline(world().name, `On the surface · ${b.place}`); say('Navigator', b.surface); say('Ship', 'Fly through the gates. Each one is a feature of this world.', 4.4); }
+    if (act === 3) { rollFilm([['vista', 2.6], ['engines', 1.8]]); say('Navigator', b.late); }
+    if (act === 4) { rollFilm([['gate', 2.8], ['engines', 1.8]]); say('Navigator', 'Portal in sight. Bring her in.', 3); }
+  }
+  // coming down through the clouds and climbing out again
+  function touchdown() {
+    const p = -ship.z / LENGTH, [, , down, up] = ACTS, flying = mode !== 'ready' && !jump;
+    veil = flying ? Math.max(1 - Math.abs(p - down) / .014, 1 - Math.abs(p - up) / .014, 0) : 0; veil = ease(0, .8, veil);
+    drop = 560 * (1 - ease(down, down + .03, p)) + 620 * ease(up - .02, up, p);
+    land(flying && p >= down && p < up);
   }
 
   /* ---- Modes ---- */
@@ -191,9 +215,9 @@ export function createGame({ el, worlds, tier, isReduced, sound, onOpen, onClose
   const focusFlight = () => { if (mode === 'playing') document.activeElement?.blur?.(); };
   function start(from = 0) {
     score = 0; combo = 1; streak = 0; shield = 100; energy = 60; logs = []; jump = null; roll = null; hurt = shake = boost = 0; stick.x = stick.y = 0; ship.yaw = ship.pitch = ship.roll = 0; seat = 0; inside = false; viewBtn.textContent = 'Cockpit';
-    if (dressed !== from) { engine.sky.jobs(biome(from)).forEach((j) => j()); dress(from); }
+    goTo(from);
     begunAt = from; ship.speed = isReduced() ? 215 : 80;
-    engine.craft.root.visible = true; enter(from); setMode('playing'); arrive(true); focusFlight();
+    engine.craft.show(true); enter(from); setMode('playing'); arrive(true); focusFlight();
   }
 
   /* ---- Star map ---- */
@@ -216,8 +240,8 @@ export function createGame({ el, worlds, tier, isReduced, sound, onOpen, onClose
     panel.scrollTop = 0; if (document.activeElement === document.body) panel.querySelector('.btn-primary').focus();
   }
   function toReady() {
-    jump = film = null; arriving = 0; inside = false; seat = 0; viewBtn.textContent = 'Cockpit'; engine.craft.root.visible = true;
-    if (dressed !== 0) { engine.sky.jobs(biome(0)).forEach((j) => j()); dress(0); }
+    jump = film = null; arriving = 0; inside = false; seat = 0; viewBtn.textContent = 'Cockpit'; engine.craft.show(true);
+    goTo(0);
     enter(0); ship.speed = 170; setMode('ready'); readyPanel();
   }
 
@@ -263,7 +287,7 @@ export function createGame({ el, worlds, tier, isReduced, sound, onOpen, onClose
     if (shield > 0 && shield < 35) say('Ship', 'Shield critical.', 2.4);
     if (shield <= 0) {
       shield = 0; engine.field.burst(ship.x, ship.y, ship.z - 6, hotWhite, 320, 130, 3.4, -40, 7); engine.field.burst(ship.x, ship.y, ship.z, red, 260, 60, 7, -20, 2.2); engine.score.boom(0, 0, -4, 1);
-      engine.craft.root.visible = false; inside = false; viewBtn.textContent = 'Cockpit'; engine.flash.position.set(ship.x, ship.y, ship.z); engine.flash.intensity = 60000; ship.speed = 30; finish(false);
+      engine.craft.show(false); inside = false; viewBtn.textContent = 'Cockpit'; engine.flash.position.set(ship.x, ship.y, ship.z); engine.flash.intensity = 60000; ship.speed = 30; finish(false);
     }
   }
   function destroy(o, points) {
@@ -297,7 +321,7 @@ export function createGame({ el, worlds, tier, isReduced, sound, onOpen, onClose
     ship.yaw += (-sx * .5 - ship.yaw) * approach(4.2, dt); ship.pitch += (sy * .42 - ship.pitch) * approach(4.2, dt);
     let vx = -Math.sin(ship.yaw) * ship.speed * .8, vy = Math.sin(ship.pitch) * ship.speed * .8;
     if (roll) { roll.t += dt / .62; vx += roll.side * 150 * Math.sin(Math.min(1, roll.t) * Math.PI); if (roll.t >= 1) roll = null; }
-    if (b.hazard === 'gravity' && !jump) { const g = 30 * (1 - boost * .7) * (.7 + .3 * Math.sin(time * .9)); vx += g; vy += g * .4; }
+    if (b.hazard === 'gravity' && !jump) { const g = (landed ? 9 : 30) * (1 - boost * .7) * (.7 + .3 * Math.sin(time * .9)); vx += g; vy += g * .4; }
     ship.vx += (vx - ship.vx) * approach(5, dt); ship.vy += (vy - ship.vy) * approach(5, dt);
     ship.x = clamp(ship.x + ship.vx * dt, -LANE * 1.1, LANE * 1.1); ship.y = clamp(ship.y + ship.vy * dt, -LANE * .85, LANE * .85);
     const before = ship.z; ship.z -= ship.speed * dt;
@@ -308,15 +332,26 @@ export function createGame({ el, worlds, tier, isReduced, sound, onOpen, onClose
     if (quiet > 5) shield = Math.min(100, shield + 4 * dt);
     if (jump) return;
     stage();
-    if (orbit > .6 && ship.y < -26 && !film) { // skimming the atmosphere
+    if (orbit > .6 && !landed && ship.y < -26 && !film) { // skimming the atmosphere
       energy = Math.min(100, energy + 26 * dt); if (!calm) { shake = Math.max(shake, .34); field.burst(ship.x + rand(-3, 3), ship.y - .6, ship.z - 5, red, 3, 9, 1.6, -ship.speed * .5, 2.4); }
     }
 
+    if (landed) {
+      const { ground } = engine, floor = ground.height(ship.x, ship.z) - drop + 5;
+      if (ship.y < floor) { ship.y = floor; ship.vy = Math.max(30, Math.abs(ship.vy) * .6); ship.pitch = Math.max(ship.pitch, .16); field.burst(ship.x, ship.y - 3, ship.z - 3, hotWhite, 14, 40, 2, -ship.speed * .6, 4); harm(9, ship.x, ship.y - 2, ship.z - 4); }
+      const o = safe <= 0 && drop < 4 && ground.hit(ship, before - ship.z); if (o) { ship.vx += Math.sign(ship.x - o.x || 1) * 90; harm(18, (o.x + ship.x) / 2, ship.y, ship.z - 4); }
+      ground.gates.forEach((g) => {
+        if (!g.on || g.done || ship.z > g.z) return;
+        g.done = true; if (Math.hypot(ship.x - g.x, ship.y - g.y) > 29) { combo = 1; return; }
+        ground.pass(g); streak++; combo = Math.min(8, combo + 1); score += 150 * combo; energy = Math.min(100, energy + 18); ship.speed += 130; engine.score.good(); field.burst(g.x, g.y, g.z, field.accent, 80, 70, 4, -ship.speed * .7, 4); say('Gate', g.text, 1.8);
+      });
+    }
+
     /* what appears ahead */
-    const more = left > 1500;
-    if (more && (gemIn -= dt) <= 0) { gemIn = rand(1.5, 2.6); const heal = shield < 60 && Math.random() < .3; field.string(clamp(ship.x + rand(-45, 45), -65, 65), orbit > .5 ? rand(-48, -24) : clamp(ship.y + rand(-32, 32), -45, 45), ship.z - 1100, heal); }
-    if (WALLS[b.hazard] && left > 2300 && !film && orbit < .05 && ship.z < wallAt) { field.barrier(b.hazard, ship.z - 1500, ship); wallAt = ship.z - rand(620, 860); }
-    if (b.hazard === 'mine' && more && !film && (mineIn -= dt) <= 0) { field.mine(ship); mineIn = rand(1.1, 2); }
+    const more = left > 1500, soon = (ship.z - 1500) / -LENGTH, aground = soon > ACTS[2] && -ship.z / LENGTH < ACTS[3] + .02; // over land, or about to be
+    if (more && (gemIn -= dt) <= 0) { gemIn = rand(1.5, 2.6); const heal = shield < 60 && Math.random() < .3; field.string(aground ? engine.ground.pathX(ship.z - 1200) + rand(-26, 26) : clamp(ship.x + rand(-45, 45), -65, 65), aground ? rand(-40, 24) : orbit > .5 ? rand(-48, -24) : clamp(ship.y + rand(-32, 32), -45, 45), ship.z - 1100, heal); }
+    if (WALLS[b.hazard] && left > 2300 && !film && !aground && orbit < .05 && ship.z < wallAt) { field.barrier(b.hazard, ship.z - 1500, ship); wallAt = ship.z - rand(620, 860); }
+    if (b.hazard === 'mine' && more && !film && !aground && (mineIn -= dt) <= 0) { field.mine(ship); mineIn = rand(1.1, 2); }
 
     /* guns, with a little help aiming */
     cool -= dt;
@@ -384,9 +419,10 @@ export function createGame({ el, worlds, tier, isReduced, sound, onOpen, onClose
     jump.t += dt; const k = ease(0, .5, jump.t) * (jump.done ? 1 - ease(JUMP - .7, JUMP, jump.t) : 1);
     if (jump.t > .9 && !jump.done) {
       if (sector + 1 >= worlds.length) { jump = null; finish(true); return 1; }
-      jump.jobs ||= [...engine.sky.jobs(biome(sector + 1)), () => dress(sector + 1), () => { enter(sector + 1); jump.done = true; }];
-      jump.wait = (jump.wait || 0) + 1; if (jump.wait % 5 === 0) jump.jobs.shift()?.(); // one job every few frames
+      jump.jobs ||= [...moveTo(sector + 1), () => { enter(sector + 1); jump.done = true; }];
+      jump.wait = (jump.wait || 0) + 1; if (jump.wait % 4 === 0 || jump.t > 2.6) jump.jobs.shift()?.(); // one small job every few frames
     }
+    if (!jump.done && jump.t > JUMP - .8) jump.t = JUMP - .8; // a slow device stays in hyperspace until the sector is ready
     if (jump.t >= JUMP && jump.done) { jump = null; ship.speed = 560; arrive(); return 0; }
     engine.field.hyper(k, jump.from, jump.to, isReduced(), ship);
     return k;
@@ -422,6 +458,7 @@ export function createGame({ el, worlds, tier, isReduced, sound, onOpen, onClose
       root.localToWorld(P2); E.set(headPitch - .03, headYaw, 0, 'YXZ'); Q2.copy(shipQ).multiply(softQ.setFromEuler(E));
       P.lerp(P2, s); P.y += Math.sin(s * Math.PI) * 1.6; Q.slerp(Q2, s);
     }
+    if (landed) P.y = Math.max(P.y, engine.ground.height(P.x, P.z) - drop + 3);
     camera.position.copy(P); camera.quaternion.copy(Q);
     shake = Math.max(0, shake - dt * 1.9);
     if (!calm) { const v = shake * shake * .5 + (boost * .05 + hyper * .12) * (1 - s * .8); camera.position.x += Math.sin(time * 47) * v; camera.position.y += Math.sin(time * 59 + 1) * v; camera.rotateZ(Math.sin(time * 38) * shake * .02); }
@@ -443,7 +480,7 @@ export function createGame({ el, worlds, tier, isReduced, sound, onOpen, onClose
     dir.set(-Math.sin(ship.yaw) * Math.cos(ship.pitch), Math.sin(ship.pitch), -Math.cos(ship.yaw) * Math.cos(ship.pitch));
     pin(aim, ship.x + dir.x * 420, ship.y + dir.y * 420, ship.z + dir.z * 420, flying);
     const f = flying && fly.first; if (f) { const d = ship.z - f.o.z; pin(threat, f.o.x, f.o.y, f.o.z, true, f.t < 1.4 ? `IMPACT ${f.t.toFixed(1)}s` : f.name, clamp(f.o.r * 2.4 * lens / d, 26, 260)); threat.classList.toggle('hot', f.t < 1.4); } else threat.style.visibility = 'hidden';
-    const g = field.portal.position; pin(marker, g.x, g.y + field.R + 58, g.z, flying && ship.z - g.z > 500, `PORTAL ${((ship.z - g.z) / 10).toFixed(0)} km`);
+    const g = field.portal.position; pin(marker, g.x, g.y + field.R + 58, g.z, flying && !landed && ship.z - g.z > 500, `PORTAL ${((ship.z - g.z) / 10).toFixed(0)} km`);
     field.beacons.forEach((b, i) => pin(tags[i], b.x, b.y + 20, b.z, flying && b.on && ship.z - b.z < 1900 && ship.z - b.z > 40, 'DATA BEACON'));
     if (time - drawnAt < .1) return; drawnAt = time;
     const set = (n, t) => { if (n.textContent !== t) n.textContent = t; }, kms = Math.round((ship.speed + hyper * 40000) * KMS / 10) * 10;
@@ -453,10 +490,10 @@ export function createGame({ el, worlds, tier, isReduced, sound, onOpen, onClose
     set(scoreEl, score.toLocaleString('en')); set(comboEl, combo > 1 ? ` ×${combo}` : '');
     const done = clamp(-ship.z / LENGTH, 0, 1), b = biome();
     set(sectorEl, world().name); set(placeEl, `Sector ${sector + 1}/${worlds.length} · ${b.place}`); progressEl.style.scale = `${done} 1`;
-    set(goalEl, goalDone ? `✓ ${b.goal.text}` : `${b.goal.text} · ${Math.min(b.goal.count, Math.floor(goal))}/${b.goal.count}`); set(logsEl, `Beacons ${found}/${field.beacons.filter((q) => q.text).length} · ${['Approach', 'Low orbit', 'Deep field', 'Portal run'][act]}`);
+    set(goalEl, goalDone ? `✓ ${b.goal.text}` : `${b.goal.text} · ${Math.min(b.goal.count, Math.floor(goal))}/${b.goal.count}`); set(logsEl, `Beacons ${found}/${field.beacons.filter((q) => q.text).length} · ${ACT_NAMES[act]}`);
     set(coordEl, `X ${(ship.x * 10).toFixed(0)}  Y ${(ship.y * 10).toFixed(0)}  Z ${(-ship.z * 10 + sector * LENGTH * 10).toFixed(0)}`);
     const wall = field.barriers.filter((w) => w.on && !w.hit && w.z < ship.z).sort((p, q) => q.z - p.z)[0];
-    set(aheadEl, jump ? 'HYPERDRIVE' : orbit > .6 && ship.y < -26 ? 'Skimming the air · boost charging' : wall ? `${WALLS[b.hazard]} · ${((ship.z - wall.z) / 10).toFixed(0)} km` : f ? `${f.name} · ${((ship.z - f.o.z) / 10).toFixed(0)} km` : b.hazard === 'gravity' ? 'Gravity pull: starboard' : 'Lane clear');
+    set(aheadEl, jump ? 'HYPERDRIVE' : landed ? (() => { const g = engine.ground.gates.find((q) => q.on && !q.done); return g ? `Next gate · ${((ship.z - g.z) / 10).toFixed(0)} km` : 'Climb for the sky'; })() : orbit > .6 && ship.y < -26 ? 'Skimming the air · boost charging' : wall ? `${WALLS[b.hazard]} · ${((ship.z - wall.z) / 10).toFixed(0)} km` : f ? `${f.name} · ${((ship.z - f.o.z) / 10).toFixed(0)} km` : b.hazard === 'gravity' ? 'Gravity pull: starboard' : 'Lane clear');
 
     const accent = world().accent, c = radarCv.getContext('2d'); c.clearRect(0, 0, 256, 256); c.fillStyle = 'rgba(4,8,14,.6)'; c.beginPath(); c.arc(128, 128, 126, 0, 7); c.fill();
     c.strokeStyle = accent; c.globalAlpha = .35; c.lineWidth = 2; [42, 84, 125].forEach((r) => { c.beginPath(); c.arc(128, 212, r * 1.6, 3.5, 5.92); c.stroke(); }); c.globalAlpha = 1;
@@ -487,23 +524,25 @@ export function createGame({ el, worlds, tier, isReduced, sound, onOpen, onClose
     const real = (now - last) / 1000 || 0; last = now; if (!engine || mode === 'loading') return;
     const { renderer, scene, camera, sky, field, craft, lens, uTime, score: audio } = engine, calm = isReduced(), dt = mode === 'paused' ? 0 : Math.min(.05, real);
     // hold the frame rate by lowering resolution if this device can't keep up
-    if (dt && real < .2) { slow += real; if (++frames === 50) {
+    if (jump) frames = slow = 0; // changing resolution takes a moment, so never in hyperspace
+    else if (dt && real < .2) { slow += real; if (++frames === 50) {
       const pace = slow / 50; frames = slow = 0;
       if (pace > .0205 && res > .5) { ceiling = steady ? res * .95 : ceiling; steady = 0; res = Math.max(.5, res * .85); resize(); }
-      else if (res < ceiling && ++steady > 8) { res = Math.min(ceiling, res * 1.12); steady = 1; resize(); } // try sharper again after a calm spell
+      else if (res < ceiling && ++steady > 8 && film) { res = Math.min(ceiling, res * 1.12); steady = 1; resize(); } // try sharper again after a calm spell, when a film scene hides the change
     } }
     time += dt; uTime.value = time % 1000; entry = Math.max(0, entry - dt);
     if (mode === 'map') { chartRoom(Math.min(.05, real)); return; }
     if (film && mode === 'playing') { film.t += dt; arriving = film.all - film.t; if (arriving <= 0) { film = null; arriving = 0; } }
     if (mode === 'playing') { fly(dt); if (mode === 'playing') runComms(); }
-    else if (dt) { ship.speed += ((mode === 'over' ? 60 : 170) - ship.speed) * approach(1, dt); ship.z -= ship.speed * dt; boost *= 1 - dt; if (mode === 'ready') { ship.x = Math.sin(time * .3) * 6; ship.y = Math.sin(time * .43) * 3; ship.roll = Math.sin(time * .3 + 2) * .16; ship.vx = ship.vy = ship.yaw = ship.pitch = 0; if (ship.z < -LENGTH + 1500) enter(0); } }
-    const hyper = hyperspace(dt);
+    else if (dt) { ship.speed += ((mode === 'over' ? 60 : 170) - ship.speed) * approach(1, dt); ship.z -= ship.speed * dt; boost *= 1 - dt; if (mode === 'ready') { ship.x = Math.sin(time * .3) * 6; ship.y = Math.sin(time * .43) * 3; ship.roll = Math.sin(time * .3 + 2) * .16; ship.vx = ship.vy = ship.yaw = ship.pitch = 0; if (ship.z < -LENGTH * .36) enter(0); } }
+    const hyper = hyperspace(dt); touchdown(); const { ground } = engine;
     if (dt) field.update(time, dt, ship, LENGTH, calm, mode === 'playing' ? .42 + Math.min(.3, sector * .05) : 0);
     shoot(dt, hyper);
     const power = clamp((ship.speed - 60) / 520, 0, 1) * .6 + boost * .4 + hyper * .4; craft.update(time, dt, power, seat, calm);
     sky.update(time, camera, clamp(-ship.z / LENGTH, 0, 1), ship.x, ship.y, orbit);
-    engine.air.intensity = .45 + orbit * .45; engine.air.groundColor.set(biome().sky[1]).lerp(V2.set(biome().planet.air), orbit);
-    engine.key.target.position.set(ship.x, ship.y, ship.z); engine.key.position.copy(engine.key.target.position).addScaledVector(sky.sun, 200); engine.fill.target.position.copy(engine.key.target.position); engine.fill.position.copy(camera.position).add(V.set(-14, 22, 10));
+    if (landed) ground.update(time, ship, camera.position, drop, calm);
+    engine.air.intensity = landed ? 1.25 : .45 + orbit * .45; engine.air.groundColor.set(biome().sky[1]).lerp(V2.set(biome().planet.air), orbit);
+    engine.key.target.position.set(ship.x, ship.y, ship.z); engine.key.position.copy(engine.key.target.position).addScaledVector(landed ? ground.sun : sky.sun, 200); engine.fill.target.position.copy(engine.key.target.position); engine.fill.position.copy(camera.position).add(V.set(-14, 22, 10));
     engine.flash.intensity *= Math.exp(-dt * 7); hurt = Math.max(0, hurt - dt * 1.3);
 
     const U = lens.U; U.uTime.value = time % 100; U.uHurt.value = Math.max(hurt, mode === 'playing' && shield < 35 ? .22 + (calm ? 0 : Math.sin(time * 5) * .1) : 0);
@@ -513,9 +552,10 @@ export function createGame({ el, worlds, tier, isReduced, sound, onOpen, onClose
     const g = field.portal.position, d = ship.z - g.z; V.copy(g).project(camera); const tan = Math.tan(camera.fov * Math.PI / 360);
     U.uWarp.value.set((V.x + 1) / 2, (V.y + 1) / 2, field.R * 1.15 / Math.max(d, 20) / tan / 2, !calm && field.portal.visible && d > 10 && V.z < 1 ? ease(3200, 900, d) * .9 : 0);
     U.uFlash.value.w = calm ? 0 : jump ? Math.max(1 - Math.abs(jump.t - .42) / .4, 0) * .5 + (jump.done ? ease(JUMP - .4, JUMP, jump.t) * .5 : 0) : entry;
+    if (veil > 0) { const c = ground.haze, k = veil * .97; U.uFlash.value.set(Math.sqrt(c.r) * .95, Math.sqrt(c.g) * .95, Math.sqrt(c.b) * .95, k); } else {
     // the flash is the sector's own colour, never full white
-    const F = field.accent; U.uFlash.value.x = .35 + F.r * .5; U.uFlash.value.y = .35 + F.g * .5; U.uFlash.value.z = .35 + F.b * .5;
-    V.copy(sky.sun).multiplyScalar(500).project(sky.camera); const facing = V.z < 1 ? ease(1.7, .7, Math.max(Math.abs(V.x), Math.abs(V.y))) : 0; lens.sun.uSun.value.set((V.x + 1) / 2, (V.y + 1) / 2); lens.sun.uPower.value = facing * .55 * (1 - hyper);
+    const F = field.accent; U.uFlash.value.x = .35 + F.r * .5; U.uFlash.value.y = .35 + F.g * .5; U.uFlash.value.z = .35 + F.b * .5; }
+    V.copy(landed ? ground.sun : sky.sun).multiplyScalar(500).project(sky.camera); const facing = V.z < 1 ? ease(1.7, .7, Math.max(Math.abs(V.x), Math.abs(V.y))) : 0; lens.sun.uSun.value.set((V.x + 1) / 2, (V.y + 1) / 2); lens.sun.uPower.value = facing * .55 * (1 - hyper);
 
     renderer.setRenderTarget(lens.main); renderer.clear();
     if (hyper < .99) { renderer.render(sky.scene, sky.camera); renderer.clearDepth(); }
@@ -525,7 +565,7 @@ export function createGame({ el, worlds, tier, isReduced, sound, onOpen, onClose
     audio.update(clamp(ship.speed / 620, 0, 1), boost + hyper, seat, danger, mode === 'playing');
   }
   // in hyperspace only the ship is lit; the field waits outside
-  let shown = true; function near(v) { if (v === shown) return; shown = v; engine.field.portal.visible = v; }
+  let shown = true; function near(v) { if (v === shown) return; shown = v; engine.space.visible = v; }
 
   function resize() {
     const ratio = Math.min(devicePixelRatio, tier === 'high' ? 1.4 : tier === 'medium' ? 1.25 : 1) * res, w = Math.round(innerWidth * ratio), h = Math.round(innerHeight * ratio);

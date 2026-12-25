@@ -2,6 +2,7 @@
 // portals, hyperspace, dust and sparks. Pools are recycled ahead of the ship as it flies.
 import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.min.js';
 import { NOISE, rand, clamp } from './gfx.js';
+import { STAGES } from './sectors.js';
 
 export const DEPTH = 1900; // how far ahead things appear
 const pose = new THREE.Object3D(), tmp = new THREE.Color(), v3 = new THREE.Vector3();
@@ -103,11 +104,13 @@ export function createField({ scene, tex, tier, uTime }) {
   let style = 'rock', swirl = 0, density = 1;
 
   let span = 1; // length of this sector
+  const landed = (z) => -z > span * STAGES.surface - 500 && -z < span * STAGES.deep + 150;
   function placeNear(o, z, ship, eager) {
     const aimed = Math.random() < eager, a = rand(0, 6.283), d = aimed ? rand(0, 46) : rand(40, 330);
     const t = (ship.z - z) / Math.max(120, ship.speed);
     Object.assign(o, { on: true, z, x: (aimed ? clamp(ship.x + ship.vx * t * .35, -90, 90) : 0) + Math.cos(a) * d, y: (aimed ? clamp(ship.y + ship.vy * t * .35, -70, 70) : 0) + Math.sin(a) * d, r: aimed ? rand(4, 12) : rand(5, 30) * (d > 160 ? 1.4 : 1), vx: rand(-5, 5) - Math.sin(a) * swirl, vy: rand(-5, 5) + Math.cos(a) * swirl, a: rand(0, 6), b: rand(0, 6), sa: rand(-.7, .7), sb: rand(-.7, .7) });
-    if (!aimed && -z > span * .42 && -z < span * .66) o.y = Math.abs(o.y) * .85 + 16; // low orbit: keep the ground in view
+    if (landed(z)) { o.on = false; o.wait = .2; return; } // nothing drifts over the ground
+    if (!aimed && -z > span * STAGES.orbit && -z < span * (STAGES.deep + .05)) o.y = Math.abs(o.y) * .85 + 16; // low orbit: keep the ground in view
     o.hp = o.r > 14 ? 4 : o.r > 8 ? 2 : 1;
     o.passed = false;
   }
@@ -295,7 +298,7 @@ export function createField({ scene, tex, tier, uTime }) {
       // the same few structures are met again and again, further along the way
       const all = Object.values(marks).flat(), used = b.landmarks.reduce((l, k) => { const g = marks[k].find((m) => !l.includes(m)); return g ? [...l, g] : l; }, []);
       all.forEach((g) => { g.visible = false; g.userData.stops = []; });
-      [.16, .33, .5, .74, .87].forEach((f, i) => used[i % used.length].userData.stops.push([-length * f, i]));
+      [.1, .19, .31, .79, .92].forEach((f, i) => used[i % used.length].userData.stops.push([-length * f, i]));
       used.forEach(nextStop);
       portal.visible = true; portal.position.set(rand(-30, 30), rand(-20, 20), -length);
       fieldMat.uniforms.uColor.value.copy(accent);
@@ -308,7 +311,7 @@ export function createField({ scene, tex, tier, uTime }) {
       dustAt.forEach((d) => { d.z = 1e9; });
       beacons.forEach((o, i) => {
         const text = features[i]; o.on = !!text; o.done = false; o.text = text || ''; o.mesh.visible = o.on;
-        const a = rand(0, 6.28); o.x = Math.cos(a) * rand(15, 55); o.y = Math.sin(a) * rand(12, 40); o.z = -length * (.13 + i * .145);
+        const a = rand(0, 6.28); o.x = Math.cos(a) * rand(15, 55); o.y = Math.sin(a) * rand(12, 40); o.z = -length * [.09, .17, .32, .77, .83, .93][i];
         o.mesh.position.set(o.x, o.y, o.z); o.mat.color.copy(accent).multiplyScalar(2.6);
       });
       sparks.forEach((s) => { s.life = 0; }); chips.forEach((c) => { c.life = 0; });
@@ -348,8 +351,9 @@ export function createField({ scene, tex, tier, uTime }) {
         write(o, ship);
       });
       let moved = false;
-      far.items.forEach((o) => {
-        if (o.z > ship.z + 80) api.placeFar(o, ship.z - DEPTH - rand(0, 120));
+      const low = !far.meshes[0].visible;
+      if (!low) far.items.forEach((o) => {
+        if (o.z > ship.z + 80) api.placeFar(o, o.z > 1e8 ? ship.z - rand(-60, DEPTH) : ship.z - DEPTH - rand(0, 120));
         const fading = ship.z - o.z > DEPTH - 300;
         if (o.fresh || fading) { write(o, ship); o.fresh = fading; moved = true; }
       });
@@ -396,7 +400,7 @@ export function createField({ scene, tex, tier, uTime }) {
       sparks.forEach((s) => { if (s.life <= 0) return; s.life -= dt * s.fade; s.x += s.vx * dt; s.y += s.vy * dt; s.z += s.vz * dt; const slow = 1 - dt * 1.4; s.vx *= slow; s.vy *= slow; glow(s.x, s.y, s.z, s.size * (.4 + s.life * .6), s.c, Math.max(0, s.life * s.life) * s.k); });
 
       beacons.forEach((b, i) => { if (!b.on) return; b.mesh.rotation.set(t * .5 + i, t * .8, 0); glow(b.x, b.y, b.z, 60, accent, .5); if (b.z > ship.z + 40) { b.on = false; b.mesh.visible = false; } });
-      Object.values(marks).flat().forEach((g) => { if (!g.visible) return; if (g.position.z > ship.z + 420) { nextStop(g); return; } if (g.userData.wheel) g.userData.wheel.rotation.z = t * .06; else { g.rotation.z += dt * .01; if (!calm && Math.random() < .05) glow(g.position.x + rand(-30, 30), g.position.y + rand(-20, 20), g.position.z, 40, warm, 2.5); } });
+      Object.values(marks).flat().forEach((g) => { if (!g.visible) { if (!low && g.userData.stops?.length) nextStop(g); return; } if (g.position.z > ship.z + 420) { nextStop(g); return; } if (g.userData.wheel) g.userData.wheel.rotation.z = t * .06; else { g.rotation.z += dt * .01; if (!calm && Math.random() < .05) glow(g.position.x + rand(-30, 30), g.position.y + rand(-20, 20), g.position.z, 40, warm, 2.5); } });
       outer.rotation.z = t * .12; blocks.rotation.z = -t * .03;
 
       // dust: longer streaks the faster you go
@@ -421,6 +425,8 @@ export function createField({ scene, tex, tier, uTime }) {
       glows.visible = dust.visible = k < .98;
     },
     dim,
+    // on a world's surface the far belt, haze and structures of space are put away
+    ground(on) { far.meshes.forEach((m) => { m.visible = !on; }); haze.forEach((h) => { h.mesh.visible = !on; }); portal.visible = !on; if (on) Object.values(marks).flat().forEach((g) => { g.visible = false; }); else { far.items.forEach((o) => { o.z = 1e9; }); haze.forEach((h) => { h.z = 1e9; }); } },
   };
   return api;
 }

@@ -725,7 +725,7 @@ dialog::backdrop { background: none; }
 .fl-film .fl-bars::before, .fl-film .fl-bars::after { translate: none; }
 .fl-skip { position: absolute; right: 18px; bottom: 2.2vh; z-index: 3; }
 .fl-sector em { position: relative; }
-.fl-sector em::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent 39.6%, #000 39.6% 40.6%, transparent 40.6% 66.6%, #000 66.6% 67.6%, transparent 67.6% 83.6%, #000 83.6% 84.6%, transparent 84.6%); }
+.fl-sector em::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent 23.6%, #000 23.6% 24.4%, transparent 24.4% 37.6%, #000 37.6% 38.4%, transparent 38.4% 71.6%, #000 71.6% 72.4%, transparent 72.4% 86.6%, #000 86.6% 87.4%, transparent 87.4%); }
 .fl-node { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 8px; padding: 5px 12px 5px 6px; border: 1px solid rgba(255, 255, 255, .22); border-radius: 999px; background: rgba(4, 7, 13, .6); font-size: 13px; white-space: nowrap; }
 .fl-node i { display: grid; place-items: center; width: 21px; height: 21px; border-radius: 50%; border: 1px solid var(--accent); font: 11px var(--f-mono); color: var(--accent); }
 .fl-node.done i { background: var(--accent); color: #05070d; }

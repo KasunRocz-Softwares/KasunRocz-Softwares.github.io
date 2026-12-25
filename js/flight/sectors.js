@@ -10,6 +10,7 @@ export const BIOMES = {
     goal: { text: 'Collect 60 energy fragments', event: 'energy', count: 60 },
     music: { root: 55, chords: [[0, 7, 12, 15], [-4, 3, 8, 12], [3, 10, 15, 19], [-2, 5, 10, 14]], bpm: 104 },
     orbit: 'We are dropping between the planet and its rings. Hold her level.',
+    surface: 'Dunes for as far as I can see. Follow the road under the arches.',
     late: 'Orbit cleared. The outer belt is thicker, so stay sharp.',
     line: 'Ring debris ahead. Keep your speed up and ride the gaps.',
   },
@@ -20,6 +21,7 @@ export const BIOMES = {
     goal: { text: 'Thread 8 pulse waves', event: 'clear', count: 8 },
     music: { root: 65.4, chords: [[0, 7, 14, 16], [-3, 4, 12, 16], [5, 12, 16, 21], [-5, 2, 11, 14]], bpm: 116 },
     orbit: 'Storm systems below. Skim the air to charge your boost.',
+    surface: 'The towers down here still keep the beat. Fly between them.',
     late: 'The pulsar has noticed us. The waves are coming faster.',
     line: 'A pulsar is sweeping this sector. Every wave has one opening: find it.',
   },
@@ -30,6 +32,7 @@ export const BIOMES = {
     goal: { text: 'Cross 8 security lattices', event: 'clear', count: 8 },
     music: { root: 58.3, chords: [[0, 7, 12, 14], [1, 8, 13, 17], [-4, 3, 8, 15], [-2, 5, 12, 14]], bpm: 96 },
     orbit: 'Low pass over the crystal highlands. Look at those peaks.',
+    surface: 'A canyon of living crystal. Mind the walls.',
     late: 'Second lattice line ahead. This one guards the portal.',
     line: 'Security lattice online. The beams turn: time your crossing.',
   },
@@ -40,6 +43,7 @@ export const BIOMES = {
     goal: { text: 'Destroy 15 hunter mines', event: 'mine', count: 15 },
     music: { root: 49, chords: [[0, 7, 12, 13], [0, 6, 12, 15], [-4, 3, 8, 12], [1, 8, 13, 17]], bpm: 126 },
     orbit: 'That is molten rock down there. Low is fast, but do not linger.',
+    surface: 'Watchtowers, still sweeping. Stay above the lava.',
     late: 'Every mine in the belt just woke up.',
     line: 'Hunter mines are waking up. They follow you, so shoot first.',
   },
@@ -50,6 +54,7 @@ export const BIOMES = {
     goal: { text: 'Pass 8 live relay arcs', event: 'clear', count: 8 },
     music: { root: 61.7, chords: [[0, 7, 11, 16], [2, 9, 14, 18], [-3, 4, 9, 16], [5, 12, 16, 19]], bpm: 110 },
     orbit: 'Green world, clean air. The relays follow its coastline.',
+    surface: 'The whole network, rooted in the ground. Follow the links.',
     late: 'The far relays are overloaded. Expect longer arcs.',
     line: 'The relay network is arcing between nodes. The station is hollow: fly straight through it.',
   },
@@ -60,6 +65,7 @@ export const BIOMES = {
     goal: { text: 'Clear 25 pieces of wreckage', event: 'debris', count: 25 },
     music: { root: 51.9, chords: [[0, 7, 12, 15], [-2, 5, 10, 15], [-4, 3, 10, 12], [-5, 2, 7, 11]], bpm: 88 },
     orbit: 'This was the home of the archive. Nobody has flown this orbit in years.',
+    surface: 'So this is the archive. Every page they ever kept.',
     late: 'The rest of the fleet is out here. Watch the shadows.',
     line: 'An archive fleet was lost here. Watch for hull plates turning in the dark.',
   },
@@ -71,8 +77,14 @@ export const BIOMES = {
     goal: { text: 'Boost for 12 seconds against the pull', event: 'boost', count: 12 },
     music: { root: 43.7, chords: [[0, 7, 12, 19], [-4, 3, 8, 15], [-7, 0, 5, 12], [-2, 5, 10, 17]], bpm: 120 },
     orbit: 'One last world, circling the edge. It will not be here forever.',
+    surface: 'Rings, bubbles, a horizon that curves the wrong way. Keep her steady.',
     late: 'The pull is rising. Give the engines everything.',
     line: 'That is a black hole. It will drag you off course, so burn hard and hold your line.',
   },
 };
 export const KINDS = Object.keys(BIOMES);
+
+Object.entries(BIOMES).forEach(([key, b]) => { b.key = key; });
+
+// Where each stage of a sector begins, as a share of the way through it.
+export const STAGES = { orbit: .24, surface: .38, deep: .72, portal: .87 };

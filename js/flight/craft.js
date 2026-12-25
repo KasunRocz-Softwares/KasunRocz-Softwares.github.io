@@ -127,12 +127,16 @@ export function createCraft(tex, screens) {
   const lit = (t) => sharp(new THREE.MeshBasicMaterial({ map: t, color: new THREE.Color(1.5, 1.5, 1.5) }));
   const display = (t, x, w, h, turn) => { add(new THREE.BoxGeometry(w + .03, h + .03, .02), soft, x, -.345, -.838, cockpit).rotation.set(-.4, turn, 0); const m = add(new THREE.PlaneGeometry(w, h), lit(t), x, -.34, -.824, cockpit); m.rotation.set(-.4, turn, 0); };
   display(screens.gauge, 0, .4, .2, 0); display(screens.radar, -.36, .2, .2, .22); display(screens.status, .36, .2, .2, -.22);
-  const cabin = new THREE.PointLight(0xffffff, .35, 2.4, 1.5); cabin.position.set(0, -.1, -.5); cockpit.add(cabin);
+  const cabin = new THREE.PointLight(0xffffff, .35, 2.4, 1.5); cabin.position.set(0, -.1, -.5);
+  // Lights stay on the ship itself and are dimmed, never hidden: a change in the number of lights makes
+  // three.js rebuild every shader, which stops the picture for a moment.
+  cockpit.updateMatrix(); cabin.position.applyMatrix4(cockpit.matrix); root.add(cabin); let gone = false;
   cockpit.visible = false;
   cockpit.traverse((m) => { m.castShadow = false; });
 
   return {
     root, eye: EYE, nozzles, guns: [[-3.05, -.44, -2], [3.05, -.44, -2]], glow, hull,
+    show(on) { gone = !on; },
     tint(c) { plumeMat.uniforms.uColor.value.copy(c); fire.uniforms.uColor.value.copy(c); lamp.color.copy(c); cabin.color.copy(c); this.color = c; },
     // seat: 0 outside, 1 in the pilot's seat. power: engine output, 0 to 1.
     update(t, dt, power, seat, calm) {
@@ -140,8 +144,8 @@ export function createCraft(tex, screens) {
       const flick = calm ? 1 : .94 + Math.random() * .12;
       plumes.forEach((m, i) => m.scale.set(1, 1, (i < 2 ? 1.6 + power * 6.5 : 1 + power * 3.6) * flick));
       glow.color.copy(this.color).lerp(new THREE.Color(1, 1, 1), .35).multiplyScalar(.9 + power * .7);
-      lamp.intensity = 8 + power * 40;
-      outside.visible = seat < .82; cockpit.visible = seat > .82;
+      lamp.intensity = gone ? 0 : 8 + power * 40;
+      outside.visible = !gone && seat < .82; cockpit.visible = !gone && seat > .82; cabin.intensity = cockpit.visible ? .35 : 0;
       glass.opacity = .84 * (1 - clamp(seat * 1.6, 0, 1));
     },
   };

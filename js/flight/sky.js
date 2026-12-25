@@ -15,7 +15,8 @@ export function createSky(renderer, tier) {
   /* nebula, baked into a cube */
   const size = { high: 1024, medium: 640, low: 384 }[tier];
   const cube = new THREE.WebGLCubeRenderTarget(size, { type: THREE.HalfFloatType });
-  const eye = new THREE.CubeCamera(.1, 10, cube);
+  const eye = new THREE.CubeCamera(.1, 10, cube), dim = new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType }); // dim: a small copy, for reflections
+  eye.coordinateSystem = renderer.coordinateSystem; eye.updateCoordinateSystem(); eye.updateMatrixWorld(true);
   const paint = new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, vertexShader: DIR,
     uniforms: { a: color(0), b: color(0), c: color(0), e: color(0), seed: { value: 0 }, uSun },
@@ -214,19 +215,28 @@ export function createSky(renderer, tier) {
     scene, camera, sun, sunColor: sunColor.value, uPx, planet, hole,
     // The jobs of moving to another sector, to be run one per frame while hyperspace hides them.
     jobs(b) {
-      const seed = rand(0, 40), bake = (material, target) => { sheet.material = material; renderer.setRenderTarget(target); renderer.render(sheetScene, flat); renderer.setRenderTarget(null); };
-      return [
-        () => {
+      const seed = rand(0, 40);
+      // a flat map is painted in strips and the nebula a face at a time, so no single frame has much to do
+      const strips = (n, material, target, first) => Array.from({ length: n }, (_, i) => () => {
+        if (!i) first?.();
+        target.scissorTest = true; target.scissor.set(0, target.height / n * i, target.width, target.height / n);
+        sheet.material = material; renderer.setRenderTarget(target); renderer.render(sheetScene, flat); renderer.setRenderTarget(null);
+      });
+      const face = (target, i) => { renderer.setRenderTarget(target, i); renderer.render(bakeScene, eye.children[i]); renderer.setRenderTarget(null); };
+      const faces = Array.from({ length: 6 }, (_, i) => () => {
+        if (!i) {
           sun.set(...b.sun.dir).normalize(); sunColor.value.set(b.sun.color);
           paint.uniforms.a.value.set(b.sky[0]); paint.uniforms.b.value.set(b.sky[1]); paint.uniforms.c.value.set(b.sky[2]); paint.uniforms.e.value.set(b.sky[3]); paint.uniforms.seed.value = seed;
-          eye.update(renderer, bakeScene);
           disc.position.copy(sun).multiplyScalar(1000); disc.lookAt(0, 0, 0);
-        },
-        () => {
+        }
+        face(cube, i); face(dim, i);
+      });
+      return [
+        ...faces,
+        ...strips(6, terrain, land, () => {
           const p = b.planet, u = terrain.uniforms;
           p.palette.forEach((c, i) => u[`p${i}`].value.set(c));
           u.seed.value = seed; u.bands.value = p.bands || 0; u.ridge.value = p.ridge || 0; u.crater.value = p.crater || 0; u.sea.value = p.sea || 0;
-          bake(terrain, land);
           surface.sea.value = p.sea || 0; surface.glow.value = p.glow || 0; surface.cloudy.value = p.clouds || 0; surface.relief.value = p.bands ? .15 : 1;
           air.value.set(p.air);
           rings.visible = !!p.rings; if (p.rings) ringTint.value.set(p.rings);
@@ -234,9 +244,9 @@ export function createSky(renderer, tier) {
           halo.material.uniforms.uR.value = p.size;
           spot = p; holeAt = b.hole || null; hole.visible = !!b.hole;
           if (b.hole) { hole.scale.setScalar(b.hole.size * 14); hole.material.uniforms.uScale.value = b.hole.size; }
-        },
-        () => { weather.uniforms.seed.value = seed; bake(weather, clouds); },
-        () => { const next = pmrem.fromCubemap(cube.texture); reflection?.dispose(); reflection = next; },
+        }),
+        ...strips(4, weather, clouds, () => { weather.uniforms.seed.value = seed; }),
+        () => { reflection = pmrem.fromCubemap(dim.texture, reflection); },
       ];
     },
     get reflection() { return reflection?.texture; },
@@ -248,9 +258,9 @@ export function createSky(renderer, tier) {
       if (!spot) return;
       place.set(spot.at[0] - x * .05, spot.at[1] - y * .05, spot.at[2] + p * 88);
       if (orbit > 0) {
-        if (p > .53 && !holeAt) place.x *= -1; // comes out on the other side
+        if (p > .55 && !holeAt) place.x *= -1; // comes out on the other side
         const R = spot.size; low.set(-x * .03, -R * 1.055 - Math.max(-4, y * .04), -R * .3); place.lerp(low, orbit);
-      } else if (p > .53 && !holeAt) place.x *= -1;
+      } else if (p > .55 && !holeAt) place.x *= -1;
       spin += Math.min(.1, Math.max(0, t - was)) * orbit * .085; was = t; surface.uClose.value = orbit;
       planet.position.copy(place); halo.material.uniforms.uAt.value.copy(place);
       body.rotation.set(spin, t * .006, 0);
