@@ -145,11 +145,11 @@ ul { list-style: none; }
   box-shadow: 0 0 0 1px var(--line-2), 0 0 18px -4px rgba(60, 242, 200, .55);
 }
 .nav-links { display: flex; gap: 4px; }
-.nav-links a {
+.nav-links a, .nav-links button {
   font-family: var(--f-mono); font-size: 12px; letter-spacing: .14em; text-transform: uppercase;
   color: var(--ink-2); padding: 10px 14px; border-radius: 999px; transition: color .25s, background .25s;
 }
-.nav-links a:hover { color: var(--ink); background: rgba(255, 255, 255, .06); }
+.nav-links a:hover, .nav-links button:hover { color: var(--ink); background: rgba(255, 255, 255, .06); }
 .nav-end { display: flex; align-items: center; gap: 8px; }
 .menu-btn { display: none; width: 42px; height: 42px; border-radius: 50%; border: 1px solid var(--line-2); position: relative; }
 .menu-btn span { position: absolute; left: 13px; right: 13px; height: 1.5px; background: var(--ink); transition: transform .35s var(--ease-out); }
@@ -425,10 +425,8 @@ a.chip:hover { background: rgba(var(--accent-rgb), .16); }
   .card-num { padding-bottom: 24px; }
   .vectors { grid-template-columns: 1fr; gap: 10px; margin-top: 36px; }
 }
-@media (max-width: 760px) {
-  .nav { padding-left: 14px; }
-  .brand-dim { display: none; }
-  .menu-btn { display: block; }
+/* six nav links need about 1060px, so narrower screens get the menu button */
+@media (max-width: 1060px) {
   .nav-links {
     position: absolute; top: calc(100% + 10px); left: 0; right: 0;
     flex-direction: column; gap: 2px; padding: 10px;
@@ -439,7 +437,12 @@ a.chip:hover { background: rgba(var(--accent-rgb), .16); }
     transition: opacity .3s, visibility .3s, translate .4s var(--ease-out);
   }
   .nav.open .nav-links { opacity: 1; visibility: visible; translate: none; }
-  .nav-links a { padding: 14px 16px; font-size: 13px; }
+  .nav-links a, .nav-links button { padding: 14px 16px; font-size: 13px; }
+  .menu-btn { display: block; }
+}
+@media (max-width: 760px) {
+  .nav { padding-left: 14px; }
+  .brand-dim { display: none; }
   .readout { display: none; }
   .hero { justify-content: flex-end; padding-bottom: 96px; }
   .hero .display { max-width: none; }
@@ -575,3 +578,110 @@ html:not(.js) .cine-bar, .intro-done .cine-bar { transform: scaleY(0); }
 /* ---------- Project worlds: panels fade with the camera, not on a one-off trigger ---------- */
 .world-panel { will-change: opacity, translate; }
 @media (max-width: 760px) { .world, .world.right { align-items: center; min-height: 150svh; } }
+
+/* ---------- Immersive layer ---------- */
+.planet-hover body { cursor: pointer; }
+
+/* headline stays readable over the core */
+.hero::before { content: ""; position: absolute; inset: 0 30% 0 0; z-index: -1; pointer-events: none; background: radial-gradient(closest-side, rgba(4, 5, 10, .6), transparent); }
+
+/* project panels build themselves piece by piece */
+.js:not(.rm) .world-panel > * { transition: opacity .55s var(--ease-out), translate .7s var(--ease-out); }
+.js:not(.rm) .world-panel:not(.in-view) > * { opacity: 0; translate: 0 22px; }
+.world-panel.in-view > :nth-child(2) { transition-delay: .07s; }
+.world-panel.in-view > :nth-child(3) { transition-delay: .14s; }
+.world-panel.in-view > :nth-child(4) { transition-delay: .21s; }
+.world-panel.in-view > :nth-child(5) { transition-delay: .28s; }
+.world-panel.in-view > :nth-child(n+6) { transition-delay: .35s; }
+.js:not(.rm) .readouts li { transition: opacity .5s var(--ease-out), translate .6s var(--ease-out); }
+.js:not(.rm) .world-panel:not(.in-view) .readouts li { opacity: 0; translate: -10px 0; }
+.world-panel.in-view .readouts li:nth-child(1) { transition-delay: .3s; }
+.world-panel.in-view .readouts li:nth-child(2) { transition-delay: .36s; }
+.world-panel.in-view .readouts li:nth-child(3) { transition-delay: .42s; }
+.world-panel.in-view .readouts li:nth-child(4) { transition-delay: .48s; }
+.world-panel.in-view .readouts li:nth-child(n+5) { transition-delay: .54s; }
+
+/* constellation: a flat star map, sized so every label has room */
+.sphere { aspect-ratio: auto; height: clamp(520px, calc(100vh - 140px), 760px); cursor: default; }
+.sphere::before { display: none; }
+@media (max-width: 760px) { .sphere { height: 720px; } .node { font-size: 10.5px; padding: 5px 9px; } .node.hub { font-size: 11px; padding: 7px 10px 7px 23px; } }
+
+/* principles swing up into place */
+.js:not(.rm) .card.reveal { transition: opacity .9s var(--ease-out), translate .9s var(--ease-out), rotate 1.1s var(--ease-out), filter .9s, transform .35s var(--ease-out); transition-delay: var(--d, 0s); transform-origin: 50% 0; }
+.js:not(.rm) .card.reveal:not(.in) { translate: 0 80px; rotate: x -55deg; }
+.card { overflow: hidden; }
+.card .card-num { transition: text-shadow .4s, translate .4s var(--ease-out); }
+.card:hover .card-num { text-shadow: 0 0 34px var(--accent); translate: 0 -6px; }
+.js:not(.rm) .card.in { background-image: linear-gradient(115deg, transparent 35%, rgba(var(--accent-rgb), .16) 50%, transparent 65%); background-size: 300% 100%; background-repeat: no-repeat; animation: sheen 1.8s calc(var(--d, 0s) + .6s) ease-in-out both; }
+@keyframes sheen { from { background-position: 140% 0; } to { background-position: -40% 0; } }
+
+/* vision: a dark pool behind the words so the galaxy never swallows them */
+.vision-sticky { isolation: isolate; }
+.vision-sticky::before { content: ""; position: absolute; inset: 4% 0; z-index: -1; pointer-events: none; background: radial-gradient(closest-side, rgba(4, 5, 10, .9) 45%, transparent); }
+.sw { opacity: .22; }
+.vision-text { text-shadow: 0 2px 24px rgba(4, 5, 10, .95); }
+.vectors li { text-shadow: 0 1px 12px #04050a; }
+
+/* leave room beside the headline for the core */
+@media (min-width: 761px) { .hero .display { font-size: clamp(40px, 5.4vw, 92px); } }
+
+/* phones: the core sits behind the hero text, so put a shade between them */
+@media (max-width: 760px) {
+  .hero::before { inset: 8% 0 18% 0; background: radial-gradient(closest-side, rgba(4, 5, 10, .82) 40%, transparent); }
+  .hero .lede { color: var(--ink); text-shadow: 0 1px 14px #04050a, 0 0 4px #04050a; }
+  .hero .display { text-shadow: 0 2px 22px #04050a; }
+}
+
+/* room above the closing words for the particle "kr." */
+.js .contact { padding-top: 46vh; padding-bottom: 3vh; }
+.stack { min-height: 100vh; min-height: 100svh; padding-top: 96px; padding-bottom: 32px; }
+
+/* sound toggle and autopilot */
+.sound-btn { position: fixed; right: 14px; bottom: 14px; z-index: 60; width: 42px; height: 42px; display: grid; place-items: center; border-radius: 50%; border: 1px solid var(--line-2); background: var(--glass); backdrop-filter: blur(12px); color: var(--ink-2); }
+.sound-btn[aria-pressed="true"] { color: var(--live); border-color: var(--live); }
+.sound-btn[aria-pressed="true"] .cross, .sound-btn[aria-pressed="false"] .waves { display: none; }
+.tour-note { position: fixed; left: 50%; bottom: 18px; translate: -50% 0; z-index: 60; width: max-content; max-width: calc(100% - 130px); padding: 8px 16px; border-radius: 999px; border: 1px solid var(--line-2); background: rgba(4, 5, 10, .8); font: 12px var(--f-mono); text-align: center; pointer-events: none; }
+.tour-note:empty { display: none; }
+.rm .tour-btn, .no-js .tour-btn, .no-js .sound-btn { display: none; }
+@media (max-width: 760px) { .tour-note { bottom: auto; top: 86px; max-width: calc(100% - 40px); } }
+
+/* game */
+[hidden] { display: none !important; }
+.nav-links button { text-align: left; }
+.nav-links [data-open="game"] { color: var(--live); }
+.intro .cta-row { margin-top: 28px; }
+.modal, .modal body { overflow: hidden; }
+dialog { border: 0; color: var(--ink); max-width: none; max-height: none; width: 100vw; height: 100vh; height: 100dvh; background: none; overflow: hidden; }
+dialog::backdrop { background: none; }
+
+.g-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 18px; text-shadow: none; }
+
+.game { background: #04050a; }
+.game-canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
+.game-hud { position: absolute; inset: 16px 18px auto; display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; pointer-events: none; font-family: var(--f-mono); }
+.game-stats { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 22px; }
+.game-score b { font: 600 28px var(--f-display); }
+.game-combo, .game-shields { color: var(--accent); font-size: 18px; }
+.game-shields { letter-spacing: .2em; }
+.game-sector { font-size: 13px; color: var(--ink-2); }
+.game-buttons { display: flex; gap: 8px; pointer-events: auto; }
+.game-toast { position: absolute; left: 0; right: 0; top: 18%; text-align: center; pointer-events: none; font: 600 clamp(18px, 2.6vw, 30px) var(--f-display); color: var(--accent); text-shadow: 0 2px 20px #04050a; }
+.game-panel { position: absolute; left: 50%; top: 50%; translate: -50% -50%; width: min(520px, calc(100% - 32px)); max-height: calc(100% - 150px); overflow: auto; padding: 32px 28px; border-radius: var(--r-lg); border: 1px solid var(--line-2); background: rgba(8, 11, 22, .9); text-align: center; }
+.game-panel h2 { font: 600 clamp(32px, 6vw, 52px)/1.1 var(--f-display); letter-spacing: -.03em; margin: 8px 0 12px; }
+.game-keys { color: var(--ink-2); font-size: 14px; margin-top: 10px; }
+.game-worlds { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 12px; }
+.game-world { padding: 7px 14px; border-radius: 999px; border: 1px solid var(--accent); font-size: 13.5px; }
+.game-world:hover { background: rgba(255, 255, 255, .1); }
+@media (max-width: 760px) {
+  .game-hud { inset: 12px 12px auto; flex-direction: column-reverse; }
+  .game-buttons { align-self: flex-end; }
+}
+@media (max-width: 480px) { .nav-end .btn-sm { font-size: 0; gap: 0; padding: 0 12px; } } /* icon only: the brand needs the room */
+
+/* the ride: each world's section is a long stretch of flight, with its panel pinned in the middle of it */
+.world, .world.right { min-height: 320svh; align-items: flex-start; padding-top: 0; padding-bottom: 0; scroll-margin-top: -110svh; }
+.world-panel { position: sticky; }
+.world:not([data-kf]) { min-height: 100svh; align-items: center; scroll-margin-top: 0; }
+.rm .world[data-kf], .no-webgl .world[data-kf] { min-height: 190svh; scroll-margin-top: -45svh; }
+.portal { position: fixed; inset: 0; z-index: 2; opacity: 0; pointer-events: none; }
+.hud a span { max-width: 22ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -2,6 +2,8 @@
 // One studio core, one planet + environment per project (from projects.json), a galaxy,
 // a cinematic intro, and a camera that travels a continuous spline as you scroll.
 import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.min.js';
+import { createFx } from './fx.js';
+import { createInterior } from './interior.js';
 
 const COLORS = {
   teal: 0x3cf2c8,
@@ -153,7 +155,7 @@ function makeGlowTexture() {
 }
 
 /* ---------------- Universe ---------------- */
-export function createUniverse(canvas, { mobile = false, reduce = false, worlds = [], tier = 'high' } = {}) {
+export function createUniverse(canvas, { mobile = false, reduce = false, worlds = [], tier = 'high', onCross = () => {}, onGate = () => {} } = {}) {
   const Q = TIERS[tier] || TIERS.high;
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: Q.aa, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, Q.pr));
@@ -690,6 +692,12 @@ export function createUniverse(canvas, { mobile = false, reduce = false, worlds 
     return p;
   });
 
+  const kinds = worlds.map((w, i) => (BUILDERS[w.planet] ? w.planet : KINDS[i % KINDS.length]));
+  const fx = createFx({
+    THREE, renderer, scene, camera, shared, planets, anchors, tier, glow,
+    colors: worldColors, kinds,
+  });
+
   /* ---- Galaxy (constellation) ---- */
   const galaxy = new THREE.Group();
   galaxy.position.copy(G);
@@ -737,14 +745,12 @@ export function createUniverse(canvas, { mobile = false, reduce = false, worlds 
   let lookCurve = null;
   let isMobileLayout = mobile;
   function buildPath(m) {
-    const side = m ? 0 : 3.2;
     const dy = m ? -2.4 : 0;
-    const back = m ? 12.5 : 9;
     KF = [
-      { pos: V(0, 0, m ? 13 : 10), look: V(m ? 0 : -3.4, dy, 0), tint: tintOf(COLORS.teal, .03) },
+      { pos: V(0, 0, m ? 13 : 10), look: V(m ? 0 : -clamp(4.9 * camera.aspect * .76, 3.4, 7.4), dy, 0), tint: tintOf(COLORS.teal, .03) },
       ...anchors.map((a, i) => ({
-        pos: a.clone().add(V(0, 0, back)),
-        look: a.clone().add(V(i % 2 ? side : -side, dy, 0)), // look past the planet so it sits opposite its panel
+        pos: a.clone(), // straight through the planet: its middle is where the inside takes over
+        look: a.clone().lerp(anchors[i + 1] || G, .4), // always a little further along the way
         tint: tintOf(worldColors[i], .07),
       })),
       { pos: G.clone().add(V(0, 12, m ? 38 : 27)), look: G.clone().add(V(m ? 0 : -7, m ? -4 : 0, 0)), tint: tintOf(COLORS.violet, .05) },
@@ -763,7 +769,9 @@ export function createUniverse(canvas, { mobile = false, reduce = false, worlds 
     const n = KF.length - 1;
     t = clamp(t, 0, n);
     const i = Math.min(Math.floor(t), n - 1);
-    const f = smooth(.06, .94, t - i); // brief dwell at each stop, continuous glide between
+    // dwell at the page's other stops, but keep up speed into and out of a planet
+    const x = t - i, into = i + 1 <= anchors.length, outOf = i >= 1 && i <= anchors.length;
+    const f = into && outOf ? x : into ? Math.pow(x, 1.7) : outOf ? 1 - Math.pow(1 - x, 1.7) : smooth(.06, .94, x);
     posCurve.getPoint((i + f) / n, target.pos);
     lookCurve.getPoint((i + f) / n, target.look);
     target.tint.copy(KF[i].tint).lerp(KF[i + 1].tint, f);
@@ -792,7 +800,8 @@ export function createUniverse(canvas, { mobile = false, reduce = false, worlds 
     baseFov = m ? 64 : 52;
     camera.fov = baseFov;
     camera.updateProjectionMatrix();
-    if (m !== isMobileLayout) { isMobileLayout = m; buildPath(m); }
+    isMobileLayout = m;
+    buildPath(m);
   }
   resize(true);
   window.addEventListener('resize', () => resize());
@@ -809,7 +818,106 @@ export function createUniverse(canvas, { mobile = false, reduce = false, worlds 
   let timeScale = reduce ? .2 : 1;
   let elapsed = 0, frames = 0, slowAcc = 0, degraded = false, roll = 0, speed = 0;
 
+  // camera travel along the page's spline
+  function travelByScroll(dt, it) {
+    sample(tTarget);
+    const k = reduce ? 1 : 1 - Math.exp(-dt * 2.4);
+    curPos.lerp(target.pos, k);
+    curLook.lerp(target.look, k);
+    curTint.lerp(target.tint, 1 - Math.exp(-dt * 2));
+    renderer.setClearColor(curTint, 1);
+
+    vel.subVectors(curPos, prevPos).divideScalar(Math.max(dt, 1e-3));
+    prevPos.copy(curPos);
+    speed += (clamp(vel.length() / 45, 0, 1) - speed) * (1 - Math.exp(-dt * 4));
+    shared.uSpeed.value = reduce ? 0 : speed;
+
+    pointer.sx += (pointer.x - pointer.sx) * (1 - Math.exp(-dt * 3));
+    pointer.sy += (pointer.y - pointer.sy) * (1 - Math.exp(-dt * 3));
+    const off = 1 - easeInOutCubic(it); // intro: start far out and swoop in
+    camera.position.set(
+      curPos.x + pointer.sx * .8 + Math.sin(off * 1.3) * 22 * off,
+      curPos.y + pointer.sy * .5 + 9 * off,
+      curPos.z + 70 * off,
+    );
+    camera.lookAt(curLook);
+    if (!reduce) camera.rotateY(-pointer.sx * .09 * smooth(.3, 1, tTarget)); // look around while flying
+    // bank into lateral motion, like a ship turning
+    right.setFromMatrixColumn(camera.matrixWorld, 0);
+    const lateral = reduce ? 0 : clamp(-vel.dot(right) * .006, -.22, .22);
+    roll += (lateral + off * .35 - roll) * (1 - Math.exp(-dt * 3));
+    camera.rotateZ(roll);
+    const fov = baseFov + (reduce ? 0 : speed * 9) + off * 12;
+    if (Math.abs(camera.fov - fov) > .01) { camera.fov = fov; camera.updateProjectionMatrix(); }
+  }
+
+  /* ---- Inside a planet: scrolling carries the camera through its landscape ---- */
+  const want = { i: -1, p: 0, shift: 0 }; // from the page: which world we should be in, and how far through
+  const rooms = new Map();
+  let room = null, ride = 0, shift = 0, leaving = 0;
+  function roomFor(i) {
+    let r = rooms.get(i);
+    if (r) return r;
+    const w = worlds[i];
+    r = createInterior({ name: w.name, features: w.features || [], accent: w.accent, kind: kinds[i], tier });
+    r.i = i;
+    renderer.compile(r.scene, r.camera);
+    rooms.set(i, r);
+    if (rooms.size > 3) { // keep the neighbours only
+      const far = [...rooms.keys()].filter((k) => rooms.get(k) !== room).sort((a, b) => Math.abs(b - i) - Math.abs(a - i))[0];
+      rooms.get(far).dispose();
+      rooms.delete(far);
+    }
+    return r;
+  }
+  // Runs the inside of a world, if we are in one. True when it drew the frame.
+  function insideWorld(dt) {
+    if (introT < 1 || !anchors.length) return false;
+    if (!room) {
+      const next = clamp(Math.round(tTarget + .25) - 1, 0, anchors.length - 1);
+      if (Math.abs(tTarget - next - 1) < .95) roomFor(next); // built on the way there, so going in doesn't stutter
+      if (want.i < 0 || curPos.distanceTo(anchors[want.i]) > 2.4) return false;
+      room = roomFor(want.i);
+      ride = curPos.z >= anchors[want.i].z ? 0 : 1; // in through whichever end we came from
+      leaving = 0;
+      onCross(worlds[room.i].accent);
+    }
+    const out = want.i !== room.i;
+    const goal = out ? (tTarget > room.i + 1 ? 1 : 0) : want.p;
+    ride = reduce ? .16 : ride + (goal - ride) * (1 - Math.exp(-dt * (out ? 6 : 3.4))); // reduced motion: one still view
+    if (out) leaving += dt; else leaving = 0;
+    if (out && (reduce || Math.abs(goal - ride) < .05 || leaving > .8)) {
+      onCross(worlds[room.i].accent);
+      curPos.copy(anchors[room.i]);
+      prevPos.copy(curPos);
+      curLook.copy(KF[room.i + 1].look);
+      room = null;
+      return false;
+    }
+    const c = room.camera, w = window.innerWidth, h = window.innerHeight;
+    pointer.sx += (pointer.x - pointer.sx) * (1 - Math.exp(-dt * 3));
+    pointer.sy += (pointer.y - pointer.sy) * (1 - Math.exp(-dt * 3));
+    shift += (want.shift - shift) * (1 - Math.exp(-dt * 4)); // move the view clear of the project card
+    c.aspect = w / h;
+    c.fov = (c.aspect < .9 ? 78 : 66) + (reduce ? 0 : speed * 14);
+    c.setViewOffset(w, h, shift * w, 0, w, h);
+    const moved = room.ride(ride, reduce ? { x: 0, y: 0 } : { x: pointer.sx, y: pointer.sy }, reduce ? 0 : Math.sin(elapsed * .5) * .012);
+    speed += (clamp(moved / Math.max(dt, .001) / 170, 0, 1) - speed) * (1 - Math.exp(-dt * 4));
+    room.gates.forEach((g, k) => {
+      const done = c.position.z < g.z;
+      if (done === g.done) return;
+      room.pass(g, done);
+      if (done && !reduce) onGate(k);
+    });
+    room.update(elapsed, dt, reduce);
+    renderer.setRenderTarget(null);
+    renderer.render(room.scene, c);
+    return true;
+  }
+
+  let paused = false;
   function tick() {
+    if (paused) { clock.getDelta(); requestAnimationFrame(tick); return; }
     const dt = Math.min(clock.getDelta(), .05);
     elapsed += dt * timeScale;
     shared.uTime.value = elapsed;
@@ -821,6 +929,7 @@ export function createUniverse(canvas, { mobile = false, reduce = false, worlds 
       slowAcc += dt;
       if (frames === 239 && slowAcc / 179 > .024) {
         degraded = true;
+        fx.disableBloom();
         renderer.setPixelRatio(1);
         shared.uPR.value = 1;
         resize(true);
@@ -854,35 +963,8 @@ export function createUniverse(canvas, { mobile = false, reduce = false, worlds 
       o.mg.material.opacity = .9 * orbitIn;
     });
 
-    // camera travel
-    sample(tTarget);
-    const k = reduce ? 1 : 1 - Math.exp(-dt * 2.4);
-    curPos.lerp(target.pos, k);
-    curLook.lerp(target.look, k);
-    curTint.lerp(target.tint, 1 - Math.exp(-dt * 2));
-    renderer.setClearColor(curTint, 1);
-
-    vel.subVectors(curPos, prevPos).divideScalar(Math.max(dt, 1e-3));
-    prevPos.copy(curPos);
-    speed += (clamp(vel.length() / 45, 0, 1) - speed) * (1 - Math.exp(-dt * 4));
-    shared.uSpeed.value = reduce ? 0 : speed;
-
-    pointer.sx += (pointer.x - pointer.sx) * (1 - Math.exp(-dt * 3));
-    pointer.sy += (pointer.y - pointer.sy) * (1 - Math.exp(-dt * 3));
-    const off = 1 - easeInOutCubic(it); // intro: start far out and swoop in
-    camera.position.set(
-      curPos.x + pointer.sx * .8 + Math.sin(off * 1.3) * 22 * off,
-      curPos.y + pointer.sy * .5 + 9 * off,
-      curPos.z + 70 * off,
-    );
-    camera.lookAt(curLook);
-    // bank into lateral motion, like a ship turning
-    right.setFromMatrixColumn(camera.matrixWorld, 0);
-    const lateral = reduce ? 0 : clamp(-vel.dot(right) * .006, -.22, .22);
-    roll += (lateral + off * .35 - roll) * (1 - Math.exp(-dt * 3));
-    camera.rotateZ(roll);
-    const fov = baseFov + (reduce ? 0 : speed * 9) + off * 12;
-    if (Math.abs(camera.fov - fov) > .01) { camera.fov = fov; camera.updateProjectionMatrix(); }
+    if (insideWorld(dt)) { requestAnimationFrame(tick); return; }
+    travelByScroll(dt, it);
 
     // core
     const e = elapsed;
@@ -896,7 +978,13 @@ export function createUniverse(canvas, { mobile = false, reduce = false, worlds 
     planets.forEach((p) => p.update(e));
     galaxy.rotation.y = e * .03;
 
-    renderer.render(scene, camera);
+    // the world the camera is closing in on (-1 while in between): its emblem forms ahead
+    let index = -1;
+    anchors.forEach((p, i) => { const d = curPos.z - p.z; if (d > 5 && d < 19 && tTarget > i + .2) index = i; });
+    const toward = Math.round(tTarget) - 1;
+    const ending = clamp((tTarget - (KF.length - 2) - .4) / .5, 0, 1);
+    fx.update(dt, { speed, reduce, intro: introT, index, core, toward, ending });
+    fx.render();
     requestAnimationFrame(tick);
   }
 
@@ -906,9 +994,15 @@ export function createUniverse(canvas, { mobile = false, reduce = false, worlds 
   requestAnimationFrame(tick);
 
   return {
-    camera,
-    setProgress(t) { tTarget = t; },
-    setPointer(x, y) { pointer.x = x; pointer.y = y; },
+    get camera() { return room ? room.camera : camera; },
+    // t: position along the page's stops. i and p: the world to be inside (-1 for none) and how far through it.
+    setProgress(t, i = -1, p = 0, side = 0) { tTarget = t; want.i = i; want.p = p; want.shift = side; },
+    setPointer(x, y) { pointer.x = x; pointer.y = y; fx.setPointer(x, y); },
+    poke() { return !room && fx.poke(); },
+    clearHover() { fx.setPointer(9, 9); },
+    get hovering() { return !room && fx.over >= 0; },
+    get speed() { return reduce || paused ? 0 : speed; },
+    setPaused(b) { paused = b; },
     pulse(amount = 1) { shared.uPulse.value = Math.min(1.4, shared.uPulse.value + amount); },
     // Plays the cinematic entrance. Returns its duration in seconds (0 when motion is reduced).
     intro(fast = false) {

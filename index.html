@@ -63,6 +63,7 @@
       <a href="#stack" data-scramble>Stack</a>
       <a href="#principles" data-scramble>Principles</a>
       <a href="#vision" data-scramble>Vision</a>
+      <button type="button" data-open="game" hidden>Play</button>
     </nav>
     <div class="nav-end">
       <a class="btn btn-ghost btn-sm magnetic" href="https://github.com/KasunRocz-Softwares" target="_blank" rel="noopener">
@@ -82,6 +83,12 @@
     <span data-readout-coords>X 0.0 Y 0.0 Z 10.0</span>
   </div>
 
+  <button class="sound-btn" type="button" aria-pressed="false" aria-label="Sound off. Turn on" title="Sound on or off">
+    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9v6h4l5 4V5L8 9z"/><path class="waves" d="M16.5 9a4 4 0 0 1 0 6M19 6.5a7.5 7.5 0 0 1 0 11"/><path class="cross" d="m16.5 9.5 5 5m0-5-5 5"/></svg>
+  </button>
+  <div class="portal" aria-hidden="true"></div>
+  <p class="tour-note" role="status"></p>
+
   <main id="main">
     <!-- ORIGIN -->
     <section class="hero" id="top" data-kf data-sector="Origin" data-accent="#3cf2c8">
@@ -90,6 +97,7 @@
       <p class="lede reveal" style="--d:.5s">Free tools for the things you already own: your bike's dash screen, the speakers around your room, the browser you work in. No accounts, no ads, no cloud.</p>
       <div class="cta-row reveal" style="--d:.65s">
         <a class="btn btn-primary magnetic" href="#worlds">Explore the universe <span aria-hidden="true">→</span></a>
+        <button class="btn btn-ghost magnetic tour-btn" type="button"><span aria-hidden="true">▶</span> Take the tour</button>
         <a class="btn btn-ghost magnetic" href="https://github.com/KasunRocz-Softwares" target="_blank" rel="noopener">Browse the source</a>
       </div>
       <dl class="stats reveal" style="--d:.8s">
@@ -104,7 +112,10 @@
     <section class="intro" id="worlds">
       <p class="kicker reveal">// 01 — The worlds</p>
       <h2 class="h2 reveal">One world per project.<br>One rule: <span class="grad">your hardware, your data.</span></h2>
-      <p class="intro-copy reveal">Each project is its own world, built around a device you already have. Keep scrolling to fly between them.</p>
+      <p class="intro-copy reveal">Each project is its own world, built around a device you already have. Keep scrolling: you'll fly into each one, through it, and on to the next.</p>
+      <div class="cta-row center reveal">
+        <button class="btn btn-ghost" type="button" data-open="game" hidden>Play Star Courier</button>
+      </div>
     </section>
 
     <!-- PROJECT WORLDS: built from projects.json by js/app.js -->
@@ -123,7 +134,7 @@
         <h2 class="h2 reveal">Everything our apps run on, in one orbit.</h2>
         <p class="reveal">Every node is a platform, feature or promise. Larger nodes are the projects. Select one to trace what connects to what.</p>
         <div class="node-info reveal" id="node-info" aria-live="polite">
-          <p class="mono">Drag to spin · Select a node</p>
+          <p class="mono">Hover or select a node</p>
           <p class="node-info-title">Pick any node to see its connections.</p>
         </div>
       </div>

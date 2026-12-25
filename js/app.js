@@ -1,5 +1,7 @@
 // KasunRocz Softwares — renders projects.json into 3D "worlds" and runs the page's motion.
 // To add a project, edit projects.json only. Nothing here needs to change.
+import { createSound } from './sound.js';
+
 const ORG = 'KasunRocz-Softwares';
 const root = document.documentElement;
 const fine = matchMedia('(pointer: fine)').matches;
@@ -77,7 +79,7 @@ async function liveStats(repo, versionEl, starsEl) {
   try {
     const rel = await gh(`repos/${repo}/releases/latest`);
     if (rel && rel.tag_name) {
-      versionEl.textContent = rel.tag_name.startsWith('v') ? rel.tag_name : 'v' + rel.tag_name;
+      versionEl.textContent = /^\d/.test(rel.tag_name) ? 'v' + rel.tag_name : rel.tag_name;
       versionEl.hidden = false;
     }
   } catch { /* no releases */ }
@@ -344,7 +346,7 @@ function initConstellation(sphere, graph, worldSections) {
   function showInfo(n) {
     info.replaceChildren();
     if (!n) {
-      info.append(el('p', { class: 'mono', text: 'Drag to spin · Select a node' }), el('p', { class: 'node-info-title', text: 'Pick any node to see its connections.' }));
+      info.append(el('p', { class: 'mono', text: 'Hover or select a node' }), el('p', { class: 'node-info-title', text: 'Pick any node to see its connections.' }));
       info.style.removeProperty('--hub-rgb');
       return;
     }
@@ -373,120 +375,103 @@ function initConstellation(sphere, graph, worldSections) {
     }
   }
 
-  // rotation state
-  const baseVy = () => (reduce ? 0 : .0032);
-  let rx = .3, ry = 0, vx = 0, vy = baseVy();
-  let target = null;
-  let visible = false, dragging = false, pressed = false, moved = 0, lastX = 0, lastY = 0, raf = 0;
+  // A star map: each label gets its own space once, then drifts gently around that spot.
+  let W = 0, H = 0, visible = false, raf = 0, px = 0, py = 0;
+
+  function layout() {
+    W = sphere.clientWidth; H = sphere.clientHeight;
+    if (!W || !H) return;
+    const tagNodes = nodes.filter((n) => n.kind === 'tag');
+    const angle = (i, total) => (i / total) * Math.PI * 2 - Math.PI / 2;
+    nodes.forEach((n) => {
+      n.w = n.el.offsetWidth; n.h = n.el.offsetHeight;
+      const hub = n.kind === 'hub';
+      const a = hub ? angle(n.i, hubs.length) : angle(tagNodes.indexOf(n), tagNodes.length);
+      n.hx = Math.cos(a) * W * (hub ? .2 : .4); n.hy = Math.sin(a) * H * (hub ? .22 : .43);
+      n.x = n.hx; n.y = n.hy;
+    });
+    const gap = 9;
+    for (let it = 0; it < 420; it++) {
+      const pull = it < 260 ? .012 : 0;
+      nodes.forEach((n) => { n.x += (n.hx - n.x) * pull; n.y += (n.hy - n.y) * pull; });
+      for (let i = 0; i < nodes.length; i++) {
+        for (let j = i + 1; j < nodes.length; j++) {
+          const p = nodes[i], q = nodes[j];
+          const ox = (p.w + q.w) / 2 + gap - Math.abs(p.x - q.x), oy = (p.h + q.h) / 2 + gap - Math.abs(p.y - q.y);
+          if (ox <= 0 || oy <= 0) continue;
+          const share = p.kind === q.kind ? .5 : p.kind === 'hub' ? .2 : .8;
+          if (ox < oy * 2) { const d = (p.x < q.x ? -1 : 1) * ox; p.x += d * share; q.x -= d * (1 - share); }
+          else { const d = (p.y < q.y ? -1 : 1) * oy; p.y += d * share; q.y -= d * (1 - share); }
+        }
+      }
+      nodes.forEach((n) => {
+        const mx = Math.max(0, (W - n.w) / 2), my = Math.max(0, (H - n.h) / 2);
+        n.x = clamp(n.x, -mx, mx); n.y = clamp(n.y, -my, my);
+      });
+    }
+  }
+
+  function render(now = 0) {
+    const focus = active || hover;
+    const rel = focus ? related(focus) : null;
+    const t = reduce ? 0 : now / 1000;
+    nodes.forEach((n, i) => {
+      const hub = n.kind === 'hub';
+      const par = reduce ? 0 : hub ? 6 : 3;
+      n.sx = n.x + Math.sin(t * .7 + i * 1.7) * (reduce ? 0 : 2) + px * par;
+      n.sy = n.y + Math.cos(t * .6 + i * 2.3) * (reduce ? 0 : 2) + py * par;
+      n.el.style.transform = `translate(-50%, -50%) translate3d(${n.sx.toFixed(1)}px, ${n.sy.toFixed(1)}px, 0)`;
+      n.el.style.opacity = !rel || rel.has(n) ? '1' : '.2';
+      n.el.style.zIndex = String((hub ? 50 : 0) + (rel && rel.has(n) ? 200 : 0));
+      n.el.classList.toggle('is-active', n === active);
+      n.el.classList.toggle('is-related', !!(rel && rel.has(n) && n !== focus));
+    });
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    links.forEach((l) => {
+      const hot = rel && (l.t === focus || l.h === focus);
+      l.line.setAttribute('x1', (W / 2 + l.t.sx).toFixed(1));
+      l.line.setAttribute('y1', (H / 2 + l.t.sy).toFixed(1));
+      l.line.setAttribute('x2', (W / 2 + l.h.sx).toFixed(1));
+      l.line.setAttribute('y2', (H / 2 + l.h.sy).toFixed(1));
+      l.line.style.strokeOpacity = hot ? '.9' : rel ? '.03' : '.14';
+      l.line.classList.toggle('hot', !!hot);
+    });
+  }
+
+  function loop(now) {
+    render(now);
+    raf = visible && !reduce ? requestAnimationFrame(loop) : 0;
+  }
+  function kick() { if (!raf && visible && !reduce) raf = requestAnimationFrame(loop); else render(performance.now()); }
 
   function select(n) {
     active = n === active ? null : n;
     showInfo(active);
-    if (active) {
-      // turn the sphere so the chosen node faces the viewer
-      const [x, y, z] = active.p;
-      const tRy = -Math.atan2(x, z);
-      const z1 = Math.hypot(x, z);
-      const tRx = Math.atan2(y, z1);
-      const wrap = (a, b) => b + ((((a - b) % (2 * Math.PI)) + 3 * Math.PI) % (2 * Math.PI)) - Math.PI;
-      target = { rx: wrap(tRx, rx), ry: wrap(tRy, ry) };
-    } else {
-      target = null;
-    }
     kick();
   }
 
   nodes.forEach((n) => {
-    n.el.addEventListener('click', (e) => { if (moved > 6) { e.preventDefault(); return; } select(n); });
+    n.el.addEventListener('click', () => select(n));
     n.el.addEventListener('pointerenter', () => { hover = n; kick(); });
     n.el.addEventListener('pointerleave', () => { if (hover === n) hover = null; kick(); });
     n.el.addEventListener('focus', () => { hover = n; kick(); });
     n.el.addEventListener('blur', () => { if (hover === n) hover = null; kick(); });
   });
 
-  function render() {
-    const W = sphere.clientWidth;
-    const R = W * .4;
-    const c = W / 2;
-    const cx = Math.cos(rx), sx = Math.sin(rx), cy = Math.cos(ry), sy = Math.sin(ry);
-    const focus = active || hover;
-    const rel = focus ? related(focus) : null;
-    nodes.forEach((n) => {
-      const [x, y, z] = n.p;
-      const x1 = x * cy + z * sy;
-      const z1 = -x * sy + z * cy;
-      const y1 = y * cx - z1 * sx;
-      const z2 = y * sx + z1 * cx;
-      const depth = (z2 + 1) / 2;
-      n.sx = x1 * R * n.r; n.sy = y1 * R * n.r; n.depth = depth;
-      const dim = rel && !rel.has(n) ? .18 : 1;
-      const scale = (n.kind === 'hub' ? .85 : .62) + depth * (n.kind === 'hub' ? .3 : .48);
-      n.el.style.transform = `translate(-50%, -50%) translate3d(${n.sx.toFixed(1)}px, ${n.sy.toFixed(1)}px, 0) scale(${scale.toFixed(3)})`;
-      n.el.style.opacity = ((n.kind === 'hub' ? .55 + depth * .45 : .22 + depth * .78) * dim).toFixed(2);
-      n.el.style.zIndex = String(Math.round(depth * 100) + (n.kind === 'hub' ? 50 : 0) + (rel && rel.has(n) ? 200 : 0));
-      n.el.style.filter = depth < .35 && !(rel && rel.has(n)) ? `blur(${((.35 - depth) * 4).toFixed(1)}px)` : '';
-      n.el.classList.toggle('is-active', n === active);
-      n.el.classList.toggle('is-related', !!(rel && rel.has(n) && n !== focus));
-    });
-    svg.setAttribute('viewBox', `0 0 ${W} ${W}`);
-    links.forEach((l) => {
-      const hot = rel && rel.has(l.t) && rel.has(l.h) && (l.t === focus || l.h === focus);
-      l.line.setAttribute('x1', (c + l.t.sx).toFixed(1));
-      l.line.setAttribute('y1', (c + l.t.sy).toFixed(1));
-      l.line.setAttribute('x2', (c + l.h.sx).toFixed(1));
-      l.line.setAttribute('y2', (c + l.h.sy).toFixed(1));
-      const d = (l.t.depth + l.h.depth) / 2;
-      l.line.style.strokeOpacity = (hot ? .55 + d * .4 : (rel ? .02 : .05 + d * .1)).toFixed(3);
-      l.line.classList.toggle('hot', !!hot);
-    });
-  }
-
-  function loop() {
-    if (target && !dragging) {
-      const k = reduce ? 1 : .08;
-      rx += (target.rx - rx) * k;
-      ry += (target.ry - ry) * k;
-      vx = 0; vy = 0;
-    } else if (!dragging) {
-      vx += (0 - vx) * .03;
-      vy += ((hover ? 0 : baseVy()) - vy) * .03;
-      rx += vx; ry += vy;
-    }
-    render();
-    const settling = target && (Math.abs(target.rx - rx) > .001 || Math.abs(target.ry - ry) > .001);
-    const spinning = Math.abs(vx) > .0001 || Math.abs(vy) > .0001;
-    if (visible && (dragging || settling || spinning || hover)) raf = requestAnimationFrame(loop);
-    else raf = 0;
-  }
-  function kick() { if (!raf && visible) raf = requestAnimationFrame(loop); else if (!visible) render(); }
-
+  const relayout = () => { layout(); render(performance.now()); };
+  addEventListener('resize', relayout);
+  document.fonts?.ready.then(relayout);
   new IntersectionObserver(([e]) => { visible = e.isIntersecting; if (visible) kick(); }).observe(sphere);
-  render();
+  relayout();
 
-  sphere.addEventListener('pointerdown', (e) => {
-    pressed = true; moved = 0; lastX = e.clientX; lastY = e.clientY;
-  });
   sphere.addEventListener('pointermove', (e) => {
-    if (!pressed) return;
-    const dx = e.clientX - lastX, dy = e.clientY - lastY;
-    moved += Math.abs(dx) + Math.abs(dy);
-    if (!dragging && moved > 6) {
-      dragging = true; target = null;
-      sphere.classList.add('dragging');
-      sphere.setPointerCapture(e.pointerId);
-      kick();
-    }
-    if (dragging) {
-      vy = dx * .006; vx = -dy * .006;
-      rx += vx; ry += vy;
-    }
-    lastX = e.clientX; lastY = e.clientY;
+    const r = sphere.getBoundingClientRect();
+    px = (e.clientX - r.left) / r.width * 2 - 1;
+    py = (e.clientY - r.top) / r.height * 2 - 1;
   });
-  const end = () => { pressed = false; dragging = false; sphere.classList.remove('dragging'); kick(); };
-  sphere.addEventListener('pointerup', end);
-  sphere.addEventListener('pointercancel', end);
+  sphere.addEventListener('pointerleave', () => { px = py = 0; });
   // clicking empty space clears the selection
-  sphere.addEventListener('click', (e) => { if (moved <= 6 && !e.target.closest('.node')) select(null); });
+  sphere.addEventListener('click', (e) => { if (!e.target.closest('.node')) select(null); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && active) select(null); });
 }
 
@@ -495,7 +480,7 @@ let universe = null;
 let kfEls = [];
 let sectors = [];
 let accents = [];
-let centers = [];
+let stops = []; // [page position, stop number]; a world has two, its way in and its way out
 let panels = [];
 let maxScroll = 1;
 let activeIdx = -1;
@@ -503,6 +488,8 @@ const hud = document.getElementById('hud');
 const sectorEl = document.querySelector('[data-readout-sector]');
 const coordsEl = document.querySelector('[data-readout-coords]');
 const visionEl = document.getElementById('vision');
+
+const IN = .16, OUT = .84; // the part of a world's section spent inside its planet
 
 function collectKeyframes() {
   kfEls = [...document.querySelectorAll('[data-kf]')];
@@ -515,41 +502,63 @@ function collectKeyframes() {
 function measure() {
   if (!kfEls.length) return;
   maxScroll = Math.max(1, root.scrollHeight - innerHeight);
-  centers = kfEls.map((n) => { const r = n.getBoundingClientRect(); return r.top + scrollY + r.height / 2; });
-  const last = centers.length - 1;
-  centers[last] = Math.min(centers[last], maxScroll + innerHeight / 2);
+  stops = [];
+  kfEls.forEach((n, i) => {
+    const r = n.getBoundingClientRect(), top = r.top + scrollY;
+    if (n.classList.contains('world')) stops.push([top + r.height * IN, i], [top + r.height * OUT, i]);
+    else stops.push([top + r.height / 2, i]);
+  });
+  const last = stops[stops.length - 1];
+  last[0] = Math.min(last[0], maxScroll + innerHeight / 2);
+  panels.forEach((p) => { p.dataset.h = p.offsetHeight; p.style.top = `${panelTop(p, 0)}px`; });
 }
 
 function computeT() {
   const y = scrollY + innerHeight / 2;
-  if (!centers.length || y <= centers[0]) return 0;
-  for (let i = 0; i < centers.length - 1; i++) {
-    if (y < centers[i + 1]) return i + (y - centers[i]) / (centers[i + 1] - centers[i]);
+  if (!stops.length || y <= stops[0][0]) return 0;
+  for (let i = 0; i < stops.length - 1; i++) {
+    const [y0, t0] = stops[i], [y1, t1] = stops[i + 1];
+    if (y < y1) return t0 + (t1 - t0) * (y - y0) / (y1 - y0);
   }
-  return centers.length - 1;
+  return stops[stops.length - 1][1];
 }
 
-// Project panels materialise as the camera arrives at their planet and dissolve as it leaves.
+// How far through a world's inside the page is: 0 on the way in, 1 on the way out.
+function throughWorld(section) {
+  const r = section.getBoundingClientRect();
+  return ((innerHeight / 2 - r.top) / r.height - IN) / (OUT - IN);
+}
+// Panels sit centred. One taller than the screen starts at its top and moves to its bottom as you scroll.
+function panelTop(panel, q) {
+  const h = Number(panel.dataset.h), room = innerHeight - h;
+  return room > 120 ? Math.max(84, room / 2) : 84 + (room - 14 - 84) * q;
+}
+
+// A project's panel materialises once you are inside its world and dissolves before you leave.
 function updatePanels() {
-  const vh = innerHeight;
-  panels.forEach((p) => {
-    const r = p.getBoundingClientRect();
-    const d = Math.abs(r.top + r.height / 2 - vh / 2) / vh;
-    const vis = 1 - smooth(.28, .62, d);
-    const below = r.top + r.height / 2 > vh / 2 ? 1 : -1;
-    p.style.opacity = vis.toFixed(3);
-    p.style.pointerEvents = vis < .15 ? 'none' : '';
-    if (reduce) { p.style.translate = ''; p.style.filter = ''; return; }
-    p.style.translate = `0 ${((1 - vis) * 60 * below).toFixed(1)}px`;
-    p.style.filter = vis < .98 ? `blur(${((1 - vis) * 12).toFixed(1)}px)` : '';
+  let i = -1, p = 0, side = 0;
+  panels.forEach((panel, k) => {
+    const section = panel.closest('[data-kf]');
+    if (!section) return; // the "no projects" message stays put
+    const q = throughWorld(section);
+    const vis = smooth(.2, .32, q) * (1 - smooth(.72, .84, q));
+    if (q >= 0 && q <= 1) { i = k; p = q; side = innerWidth > 960 ? vis * (k % 2 ? .19 : -.19) : 0; }
+    panel.style.opacity = vis.toFixed(3);
+    panel.style.visibility = vis < .01 ? 'hidden' : '';
+    panel.classList.toggle('in-view', vis > .5);
+    panel.style.pointerEvents = vis < .15 ? 'none' : '';
+    panel.style.top = `${panelTop(panel, clamp((q - .36) / .3, 0, 1)).toFixed(1)}px`;
+    // it arrives from ahead and passes by, like everything else in the world
+    panel.style.scale = reduce ? '' : (q < .5 ? .82 + .18 * vis : 1.18 - .18 * vis).toFixed(3);
+    panel.style.filter = '';
   });
+  return [i, p, side];
 }
 
 function onScroll() {
   const t = computeT();
-  universe?.setProgress(t);
   root.style.setProperty('--p', (scrollY / maxScroll).toFixed(4));
-  updatePanels();
+  universe?.setProgress(t, ...updatePanels());
 
   const idx = clamp(Math.round(t), 0, Math.max(0, sectors.length - 1));
   if (idx !== activeIdx && sectors.length) {
@@ -560,6 +569,7 @@ function onScroll() {
       sectorEl.dataset.text = `SECTOR ${String(idx).padStart(2, '0')} · ${sectors[idx].toUpperCase()}`;
       scramble(sectorEl);
     }
+    if (idx > 0) sound.chime(idx);
   }
 
   if (visionEl && scrubWords.length) {
@@ -649,14 +659,15 @@ const booted = fetch('projects.json', { cache: 'no-cache' })
     const known = new Set(list.flatMap((p) => [p.id, p.repo && p.repo.split('/')[1]]).filter(Boolean).map((s) => s.toLowerCase()));
     discover(known);
 
-    const worlds = list.map((p, i) => ({ accent: built[i].accent, planet: p.planet }));
+    const worlds = list.map((p, i) => ({ name: p.name, features: p.features, accent: built[i].accent, planet: p.planet }));
     try {
       const { createUniverse } = await import('./scene.js');
       markDone('engine');
       await nextFrame(); // let the loader show "Compiling shaders" before the GPU work blocks
-      universe = createUniverse(document.getElementById('universe'), { mobile: innerWidth < 760, reduce, worlds, tier });
+      universe = createUniverse(document.getElementById('universe'), { mobile: innerWidth < 760, reduce, worlds, tier, onCross: crossPortal, onGate: (k) => sound.chime(k) });
       measure();
       onScroll();
+      if (list.length) initGame(list, built);
     } catch (err) {
       console.warn('3D scene unavailable, using static background.', err);
       root.classList.add('no-webgl');
@@ -664,6 +675,42 @@ const booted = fetch('projects.json', { cache: 'no-cache' })
     }
     markDone('scene');
   });
+
+/* ---------------- Mini-game: opened over the page, downloaded on first use ---------------- */
+let game = null;
+// It needs WebGL, so its buttons appear only once the 3D scene is up.
+function initGame(list, built) {
+  const buttons = document.querySelectorAll('[data-open="game"]');
+  let loading = false;
+  const open = async () => {
+    if (loading) return;
+    loading = true;
+    stopTour();
+    try {
+      const { createGame } = await import('./game.js');
+      game ||= createGame({
+        el, tier, sound, isReduced: () => reduce,
+        worlds: list.map((p, i) => ({ name: p.name, accent: built[i].accent, section: built[i].section })),
+        onOpen: () => { root.classList.add('modal'); universe.setPaused(true); },
+        onClose: () => { root.classList.remove('modal'); universe.setPaused(false); },
+        onVisit: (w) => w.section.scrollIntoView({ behavior: 'instant', block: 'center' }),
+      });
+      game.show();
+    } catch (err) {
+      console.warn('The game could not start.', err);
+      buttons.forEach((b) => { b.hidden = true; });
+    }
+    loading = false;
+  };
+  buttons.forEach((b) => { b.hidden = false; b.addEventListener('click', open); });
+}
+
+// Going in or out of a planet: a wash of its colour covers the change of scene.
+const portal = document.querySelector('.portal');
+function crossPortal(color) {
+  portal.style.background = `radial-gradient(circle, #fff, ${color} 55%)`;
+  portal.animate([{ opacity: reduce ? .5 : .95 }, { opacity: 0 }], { duration: reduce ? 250 : 750, easing: 'ease-out' });
+}
 
 /* ---------------- Cinematic entrance ---------------- */
 let loadedOnce = false;
@@ -711,11 +758,15 @@ document.querySelectorAll('[data-scramble]').forEach((n) => {
 observeReveals(document);
 bindPointerFX(document);
 
+const UI = 'dialog, a, button, .world-panel, .card, .nav, .sphere';
 const glowEl = document.querySelector('.cursor-glow');
 const ptr = { x: innerWidth / 2, y: innerHeight / 2, gx: innerWidth / 2, gy: innerHeight / 2 };
 addEventListener('pointermove', (e) => {
   ptr.x = e.clientX; ptr.y = e.clientY;
   universe?.setPointer((e.clientX / innerWidth) * 2 - 1, -((e.clientY / innerHeight) * 2 - 1));
+  if (e.pointerType === 'touch') universe?.clearHover();
+  const onUi = !!e.target.closest(UI);
+  requestAnimationFrame(() => requestAnimationFrame(() => root.classList.toggle('planet-hover', !!universe?.hovering && !onUi)));
 }, { passive: true });
 if (fine && glowEl) {
   const follow = () => {
@@ -731,7 +782,7 @@ if (fine && glowEl) {
 }
 
 addEventListener('pointerdown', (e) => {
-  if (e.target.closest('.sphere')) return; // dragging the constellation shouldn't spark
+  if (e.target.closest('.sphere, dialog')) return;
   universe?.pulse(.8);
   if (reduce) return;
   const n = e.pointerType === 'touch' ? 8 : 12;
@@ -749,6 +800,46 @@ addEventListener('pointerdown', (e) => {
   }
 }, { passive: true });
 
+// Planets react to a real click or tap only: the browser sends none for a swipe.
+addEventListener('click', (e) => {
+  if (e.target.closest(UI)) return;
+  const touch = e.pointerType === 'touch';
+  universe?.setPointer((e.clientX / innerWidth) * 2 - 1, -((e.clientY / innerHeight) * 2 - 1));
+  requestAnimationFrame(() => requestAnimationFrame(() => { universe?.poke(); if (touch) universe?.clearHover(); }));
+});
+
+const sound = createSound(document.querySelector('.sound-btn'), () => game?.speed || universe?.speed || 0);
+
+/* ---------------- Autopilot tour: one continuous ride down the page; any input hands control back ---------------- */
+const tourNote = document.querySelector('.tour-note');
+let touring = false;
+function stopTour() {
+  if (!touring) return;
+  touring = false;
+  root.classList.remove('touring');
+  tourNote.textContent = '';
+}
+document.querySelectorAll('.tour-btn').forEach((b) => b.addEventListener('click', () => {
+  touring = true;
+  root.classList.add('touring');
+  tourNote.textContent = 'Autopilot · scroll, tap or press a key to stop';
+  let y = scrollY, last = performance.now(), pace = 0;
+  const step = (now) => {
+    if (!touring) return;
+    const dt = Math.min(.05, (now - last) / 1000);
+    last = now;
+    const reading = panels.some((p) => Number(p.style.opacity) > .6);
+    pace += ((reading ? .15 : .5) - pace) * Math.min(1, dt * 2); // screens per second: slower while a card is up
+    y += pace * innerHeight * dt;
+    scrollTo({ top: y, behavior: 'instant' });
+    if (y >= maxScroll) stopTour(); else requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}));
+// the sound button is left out so it can be muted mid-tour
+['wheel', 'touchstart', 'keydown', 'pointerdown'].forEach((type) => addEventListener(type, (e) => { if (!e.target.closest?.('.sound-btn')) stopTour(); }, { passive: true }));
+motionBtn?.addEventListener('click', stopTour);
+
 const nav = document.getElementById('nav');
 const menuBtn = nav.querySelector('.menu-btn');
 menuBtn.addEventListener('click', () => {
@@ -756,7 +847,7 @@ menuBtn.addEventListener('click', () => {
   menuBtn.setAttribute('aria-expanded', String(open));
   menuBtn.setAttribute('aria-label', open ? 'Close menu' : 'Open menu');
 });
-nav.querySelectorAll('.nav-links a').forEach((a) => a.addEventListener('click', () => {
+nav.querySelectorAll('.nav-links a, .nav-links button').forEach((a) => a.addEventListener('click', () => {
   nav.classList.remove('open');
   menuBtn.setAttribute('aria-expanded', 'false');
 }));
